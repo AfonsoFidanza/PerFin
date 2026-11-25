@@ -4896,8 +4896,16 @@ function renderCategoryBreakdown(containerId, byCategory){
   html += '</div>';
   container.innerHTML = html;
 }
+function liveBalances(){
+  const b = Object.assign({}, currentBalances());
+  OWNERS.forEach(o=>{
+    const ps=(state.investmentProducts||[]).filter(p=>p.owner===o && p.type!=='Depósito a prazo' && p.type!=='Certificados de Aforro');
+    if(ps.length) b[accKey(o,'investimento')] = ps.reduce((t,p)=>t+(Number(p.currentValue)||0),0);
+  });
+  return b;
+}
 function renderDashboard(){
-  const bal = currentBalances();
+  const bal = liveBalances();
   const tl = computeBalancesTimeline();
 
   document.getElementById('hero-afonso-total').textContent = fmtMoney(ownerTotal(bal,'afonso'));
@@ -7721,6 +7729,28 @@ function ivProj(p,years){
 function ivCycleKey(owner){ return computeCycleStart(owner) || computeCycleList().slice(-1)[0].start; }
 function ivPending(){ if(!featOn('investimentos')) return []; return state.investmentProducts.filter(p=>{ ivEnsure(p); if(p.type==='Certificados de Aforro' && p.holdings.some(h=>h.ca)) return false; if(!(Number(p.monthlyContribution)>0)) return false; const k=ivCycleKey(p.owner); return !p.contribs.some(c=>c.cycle===k); }); }
 function ivUpdateDot(){ const b=document.querySelector('.navlist button[data-view="investimentos"]'); if(!b) return; let d=b.querySelector('.nav-dot'); const n=ivPending().length; if(n&&!d){ d=document.createElement('span'); d.className='nav-dot'; b.appendChild(d); } if(d) d.style.display=n?'':'none'; }
+function pprLockNote(p){
+  const ds=(p.contribs||[]).map(c=>c.date).filter(Boolean).sort();
+  const first = ds[0] || (p.valueLog&&p.valueLog[0]&&p.valueLog[0].date) || '';
+  let when='';
+  if(first){ const d=new Date(first+'T00:00:00'); d.setFullYear(d.getFullYear()+5); when=' A entrada mais antiga fica livre em '+formatDatePT(d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'))+'.'; }
+  return `<div class="fu-acc" style="margin:6px 0;color:#8a5a00;">O dinheiro fica preso 5 anos. Antes disso, levantar pode ter penalização fiscal.${when}</div>`;
+}
+function ivSrcSelect(p){
+  const dest = p.inSavings ? 'poupanca' : 'investimento';
+  const opts=[['corrente','Conta à ordem'],['poupanca','Poupança'],['investimento','Investimentos']].filter(o=>o[0]!==dest).map(o=>`<option value="${o[0]}">${o[1]}</option>`).join('');
+  return `<label class="sim-f"><span>De onde vem o dinheiro?</span><span class="set-pill"><select data-src>${opts}<option value="novo">Doação</option></select></span></label>`;
+}
+function ivSrcTransfer(p, src, amount, date, old){
+  // cria, atualiza ou remove a transferência ligada a um reforço. Devolve o id (ou null).
+  const dest = p.inSavings ? 'poupanca' : 'investimento';
+  let t = old && state.transfers.find(x=>x.id===old);
+  if(!(amount>0) || !src || src==='novo' || src===dest){ if(t) state.transfers = state.transfers.filter(x=>x!==t); return null; }
+  if(!t){ t = { id: uid(), prodId: p.id }; state.transfers.push(t); }
+  Object.assign(t,{ date: date||todayISO(), fromOwner:p.owner, fromType:src, toOwner:p.owner, toType:dest, amount, desc:'Reforço '+p.name });
+  if(dest==='poupanca') t.toSub='p:'+p.id; else delete t.toSub;
+  return t.id;
+}
 function ivSave(msg){ saveState(); renderAll(); if(msg) showToast(msg); }
 function renderInvNotice(){
   const box=document.getElementById('inv-notice'); if(!box) return;
@@ -7923,13 +7953,14 @@ function dpForm(container,pid){
   const f=(lbl,inner)=>`<label class="sim-f"><span>${lbl}</span><span class="set-pill">${inner}</span></label>`;
   const g=k=>{ const e=pop.querySelector(`[data-hf="${k}"]`); return e?e.value:''; };
   pop.style.display='';
-  pop.innerHTML=`<div class="sim-fields" style="margin:0;">${f('Quanto reforçaste?','<input type="number" min="0" step="any" data-hf="amt" placeholder="0,00"><b>€</b>')}${f('Quando?',`<input type="date" data-hf="date" value="${todayISO()}" max="${todayISO()}">`)}${f('Taxa anual',`<input type="number" min="0" step="any" data-hf="rate" value="${ivRateAt(p,todayISO())}"><b>%</b>`)}
+  pop.innerHTML=`<div class="sim-fields" style="margin:0;">${f('Quanto reforçaste?','<input type="number" min="0" step="any" data-hf="amt" placeholder="0,00"><b>€</b>')}${f('Quando?',`<input type="date" data-hf="date" value="${todayISO()}" max="${todayISO()}">`)}${f('Taxa anual',`<input type="number" min="0" step="any" data-hf="rate" value="${ivRateAt(p,todayISO())}"><b>%</b>`)}${ivSrcSelect(p)}
     <button type="button" class="btn" data-hsave>Adicionar</button><button type="button" class="btn secondary" data-hcancel>Cancelar</button></div>`;
   pop.querySelector('[data-hcancel]').onclick=()=>{ pop.style.display='none'; pop.innerHTML=''; };
   pop.querySelector('[data-hsave]').onclick=()=>{
     const amt=Math.max(0,parseFloat(g('amt'))||0), date=g('date')||todayISO(), rate=parseFloat(g('rate'));
     if(!amt||isNaN(rate)){ showToast('Indica quanto e a taxa.'); return; }
-    p.reforcos.push({id:uid(),date,amount:amt,rate}); p.currentValue=(Number(p.currentValue)||0)+amt; p.valueLog.push({date:todayISO(),value:p.currentValue}); ivSave('Reforço registado.');
+    const sel=pop.querySelector('[data-src]'), trId=ivSrcTransfer(p,sel?sel.value:'novo',amt,date,null);
+    p.reforcos.push({id:uid(),date,amount:amt,rate,trId:trId||undefined}); p.currentValue=(Number(p.currentValue)||0)+amt; p.valueLog.push({date:todayISO(),value:p.currentValue}); ivSave('Reforço registado.');
   };
 }
 function ivHList(p){
@@ -8059,11 +8090,14 @@ function ivPop(container,id,mode){
   pop.dataset.m=mode; pop.style.display='';
   const k=ivCycleKey(p.owner), c=p.contribs.find(x=>x.cycle===k);
   pop.innerHTML = mode==='reg'
-    ? `<span class="set-pill"><input type="number" min="0" step="1" value="${c?c.amount:(p.monthlyContribution||0)}"><b>€</b></span><button type="button" class="btn">${c?'Atualizar':'Registar'}</button>`
+    ? `<div class="sim-fields" style="margin:0;"><label class="sim-f"><span>Quanto?</span><span class="set-pill"><input type="number" min="0" step="0.01" value="${c?c.amount:(p.monthlyContribution||0)}"><b>€</b></span></label>${ivSrcSelect(p)}<button type="button" class="btn">${c?'Atualizar':'Registar'}</button></div>`
     : `<span class="set-pill"><input type="number" min="0" step="0.01" value="${p.currentValue}"><b>€ hoje</b></span><button type="button" class="btn">Guardar</button>`;
   pop.querySelector('button').addEventListener('click',()=>{
     const v=Math.max(0,parseFloat(pop.querySelector('input').value)||0);
-    if(mode==='reg'){ if(c){ p.currentValue=(Number(p.currentValue)||0)-(Number(c.amount)||0)+v; c.amount=v; c.date=todayISO(); } else { p.contribs.push({cycle:k,date:todayISO(),amount:v}); p.currentValue=(Number(p.currentValue)||0)+v; } ivSave('Investimento registado.'); }
+    if(mode==='reg'){ const sel=pop.querySelector('[data-src]'), src=sel?sel.value:'novo';
+      if(c){ p.currentValue=(Number(p.currentValue)||0)-(Number(c.amount)||0)+v; c.amount=v; c.date=todayISO(); c.trId=ivSrcTransfer(p,src,v,todayISO(),c.trId)||undefined; }
+      else { const trId=ivSrcTransfer(p,src,v,todayISO(),null); p.contribs.push({cycle:k,date:todayISO(),amount:v,trId:trId||undefined}); p.currentValue=(Number(p.currentValue)||0)+v; }
+      ivSave('Investimento registado.'); }
     else { p.valueLog.push({date:todayISO(),value:v}); p.currentValue=v; ivSave('Valor atual registado.'); }
   });
 }
@@ -8086,7 +8120,7 @@ function renderInvGroup(container, products, isDPg){
     const dpc = p.type==='Depósito a prazo';
     return `<div class="iv-card${dpc?' iv-dp':''}">
       <div class="iv-top"><div class="iv-name">${emo(p.type)} ${escapeHtml(p.name)}</div><span><button class="icon-btn" data-edit-invest="${p.id}" title="Editar">✎</button><button class="icon-btn" data-del-invest="${p.id}" title="Remover">✕</button></span></div>
-      <div class="fu-meta"><span class="tag">${p.type}</span> <span class="tag ${p.owner==='afonso'?'tag-afonso':'tag-leonor'}">${OWNER_LABEL[p.owner]}</span>${p.bank?` <span class="tag">${escapeHtml(p.bank)}</span>`:''}</div>
+      <div class="fu-meta"><span class="tag">${p.type}</span> <span class="tag ${p.owner==='afonso'?'tag-afonso':'tag-leonor'}">${OWNER_LABEL[p.owner]}</span>${p.bank?` <span class="tag">${escapeHtml(p.bank)}</span>`:''}${p.type==='PPR'?' <span class="tag" style="background:#fdf1d6;color:#8a5a00;">Preso 5 anos</span>':''}</div>${p.type==='PPR'?pprLockNote(p):''}
       <div class="iv-val">${fmtMoney(ivAvailable(p))}${isCA?` <span class="ca-avg">taxa média ${caAvgRate(p)}%</span>`:''}</div>
       ${ivAllocated(p.id)>0.005?`<div class="fu-acc" style="margin:2px 0;">Valor total ${fmtMoney(p.currentValue)} · ${fmtMoney(ivAllocated(p.id))} alocados a despesas futuras</div>`:''}
       ${dpc?'<div class="fu-acc" style="margin:6px 0;">Não conta para o total dos investimentos</div>':`<div class="fu-bar"><i style="width:${((Number(p.currentValue)||0)/total*100).toFixed(1)}%; background:#3d6f8e;"></i></div>
@@ -8100,7 +8134,7 @@ function renderInvGroup(container, products, isDPg){
   container.querySelectorAll('[data-hadd]').forEach(b=>b.addEventListener('click',()=>ivHForm(container,b.dataset.hadd,null)));
   container.querySelectorAll('[data-hedit]').forEach(b=>b.addEventListener('click',()=>ivHForm(container,b.closest('.iv-card').querySelector('[data-hadd]').dataset.hadd,b.dataset.hedit)));
   container.querySelectorAll('[data-hdel]').forEach(b=>b.addEventListener('click',()=>{ const p=state.investmentProducts.find(x=>x.id===b.closest('.iv-card').querySelector('[data-hadd]').dataset.hadd); p.holdings=p.holdings.filter(h=>h.id!==b.dataset.hdel); if(p.holdings.length){ p.currentValue=ivHSum(p); p.valueLog.push({date:todayISO(),value:p.currentValue}); } ivSave('Subdivisão removida.'); }));
-  container.querySelectorAll('[data-rdel]').forEach(b=>b.addEventListener('click',()=>{ const p=state.investmentProducts.find(x=>x.id===b.closest('.iv-card').querySelector('[data-hadd]').dataset.hadd); const r=p.reforcos.find(x=>x.id===b.dataset.rdel); if(r){ p.currentValue=Math.max(0,(Number(p.currentValue)||0)-(Number(r.amount)||0)); p.reforcos=p.reforcos.filter(x=>x!==r); p.valueLog.push({date:todayISO(),value:p.currentValue}); } ivSave('Reforço removido.'); }));
+  container.querySelectorAll('[data-rdel]').forEach(b=>b.addEventListener('click',()=>{ const p=state.investmentProducts.find(x=>x.id===b.closest('.iv-card').querySelector('[data-hadd]').dataset.hadd); const r=p.reforcos.find(x=>x.id===b.dataset.rdel); if(r){ if(r.trId) state.transfers=state.transfers.filter(x=>x.id!==r.trId); p.currentValue=Math.max(0,(Number(p.currentValue)||0)-(Number(r.amount)||0)); p.reforcos=p.reforcos.filter(x=>x!==r); p.valueLog.push({date:todayISO(),value:p.currentValue}); } ivSave('Reforço removido.'); }));
   container.querySelectorAll('[data-edit-invest]').forEach(b=>b.addEventListener('click',()=>ivStartEdit(b.dataset.editInvest)));
   container.querySelectorAll('[data-ivreg]').forEach(b=>b.addEventListener('click',()=>ivPop(container,b.dataset.ivreg,'reg')));
   container.querySelectorAll('[data-ivval]').forEach(b=>b.addEventListener('click',()=>ivPop(container,b.dataset.ivval,'val')));
