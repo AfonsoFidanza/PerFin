@@ -2167,6 +2167,7 @@ input[type="date"]::-webkit-calendar-picker-indicator{ margin:0 0 0 4px; flex:no
           </div>
           <div class="form-row">
             <div class="field"><label>Valor atual (€)</label><input type="number" id="inv-valor-atual" min="0" step="0.01" placeholder="opcional"></div>
+            <div class="field"><label>Esse valor veio de</label><select id="inv-origem"><option value="existente">Já existia (não conta como poupado)</option><option value="corrente">Conta à ordem</option><option value="poupanca">Poupança</option><option value="investimento">Investimentos</option><option value="novo">Doação</option></select></div>
             <div class="field"><label>Valor mensal estimado (€) — para a estimativa</label><input type="number" id="inv-contribuicao" min="0" step="0.01" placeholder="opcional"></div>
             <div class="field"><label>Taxa anual (%)</label><input type="number" id="inv-taxa" min="0" step="any" placeholder="opcional"></div>
             <div class="field"><label>Taxa mensal (%)</label><input type="number" id="inv-taxa-m" min="0" step="any" placeholder="calcula-se sozinha"></div>
@@ -2284,6 +2285,13 @@ input[type="date"]::-webkit-calendar-picker-indicator{ margin:0 0 0 4px; flex:no
             <button type="button" class="btn secondary" id="solar-custo-save">Guardar</button>
           </div>
         </div>
+      </div>
+
+      <div class="card" id="solar-import-card" style="display:none;">
+        <div class="card-title">Importar fatura e produção</div>
+        <p class="field-hint" style="margin-top:0;">Escolhe a fatura da EDP (PDF) e/ou os Excel mensais da Solplanet. Podes escolher vários ficheiros de uma vez. Os ficheiros são lidos no teu dispositivo e não são enviados para lado nenhum.</p>
+        <input type="file" id="solar-files" accept=".pdf,.xlsx,.xls" multiple>
+        <div id="solar-import-out" style="margin-top:12px;"></div>
       </div>
 
       <div class="card" id="solar-form-card" style="display:none;">
@@ -2926,6 +2934,7 @@ function renderSolarHistorico(){
     return `<div class="iv-card" ${adj.status==='fora'?'style="opacity:.5;"':''}>
       <div class="iv-top"><div class="iv-name">${solarPeriodLabel(r)}</div><div class="row-actions"><button class="icon-btn" data-edit-solar="${r.id}" title="Editar">✎</button><button class="icon-btn" data-del-solar="${r.id}" title="Remover">✕</button></div></div>
       <div class="fu-acc">${r.dias?r.dias+' dias · ':''}${r.dias?(r.kwhProduzidos/r.dias).toFixed(1)+' kWh/dia':''}${note?' · '+note:''}</div>
+      ${r.fatura?`<div class="fu-acc">Fatura ${fmtMoney(r.fatura.total)}${r.fatura.potenciaKVA?' · '+String(r.fatura.potenciaKVA).replace('.',',')+' kVA':''}${r.fatura.tarifa?' '+escapeHtml(r.fatura.tarifa):''}${r.fatura.descontoPct?' · '+r.fatura.descontoPct+'% desc.':''}${r.fatura.potenciaCusto?' · potência '+fmtMoney(r.fatura.potenciaCusto):''}</div>`:''}${r.injecaoEstimada?'<div class="fu-acc">Vendidos estimados a partir do total mensal do inversor.</div>':''}
       <div class="iv-val" style="color:#1f8a5c;">${fmtMoney(d.poupancaTotal)}</div>
       <div class="fu-bar"><i style="width:${(d.poupancaTotal/maxP*100).toFixed(1)}%; background:#1f8a5c;"></i></div>
       <div class="fu-acc" style="margin-top:4px;">${fmtMoney(d.receitaVenda)} de venda + ${fmtMoney(d.poupancaAutoconsumo)} de autoconsumo</div>
@@ -2954,13 +2963,162 @@ function renderSolarHero(){
   hero.innerHTML=`<div class="fu-hero" style="background:linear-gradient(135deg,rgba(224,165,38,.16),rgba(31,138,92,.10));">
     <div class="fu-top"><div><div class="cr-lbl">Já poupaste</div><div class="cr-big">${fmtMoney(tot)}</div><div class="fu-sub">${regs.length} ${regs.length===1?'registo':'registos'}</div></div>
       <div class="fu-next"><div class="cr-lbl">Retorno</div><b>${custo>0?pct.toFixed(1).replace('.',',')+'% recuperado':'—'}</b><span>${payback}</span></div>
-      <div style="display:flex; gap:8px; flex-wrap:wrap;"><button type="button" class="btn secondary" id="solar-cost-btn">Instalação</button><button type="button" class="btn" id="solar-add">Novo registo</button></div></div>
+      <div style="display:flex; gap:8px; flex-wrap:wrap;"><button type="button" class="btn secondary" id="solar-cost-btn">Instalação</button><button type="button" class="btn secondary" id="solar-imp-btn">Importar</button><button type="button" class="btn" id="solar-add">Novo registo</button></div></div>
     ${custo>0?`<div class="cr-bar"><i style="width:${pct}%"></i></div><div class="cr-barl"><span>${fmtMoney(tot)} poupados</span><span>Instalação ${fmtMoney(custo)}</span></div>`:''}
-    <div class="cr-chips">${custo>0?`<span class="cr-chip">Custo <b>${fmtMoney(custo)}</b></span>`:''}${regs.length?`<span class="cr-chip">Poupança média <b>${fmtMoney(avg)}/registo</b></span>`:''}${dias>0?`<span class="cr-chip">Produção média <b>${(prodD/dias).toFixed(1)} kWh/dia</b></span>`:''}${state.solar.dataInstalacao?`<span class="cr-chip">Instalado em <b>${state.solar.dataInstalacao.split('-').reverse().join('/')}</b></span>`:''}</div>
+    <div class="cr-chips">${custo>0?`<span class="cr-chip">Custo <b>${fmtMoney(custo)}</b></span>`:''}${regs.length?`<span class="cr-chip">Poupança média <b>${fmtMoney(avg)}/registo</b></span>`:''}${dias>0?`<span class="cr-chip">Produção média <b>${(prodD/dias).toFixed(1)} kWh/dia</b></span>`:''}${state.solar.sistema&&state.solar.sistema.kwp?`<span class="cr-chip">Sistema <b>${String(state.solar.sistema.kwp).replace('.',',')} kWp</b></span>`:''}${state.solar.dataInstalacao?`<span class="cr-chip">Instalado em <b>${state.solar.dataInstalacao.split('-').reverse().join('/')}</b></span>`:''}</div>
   </div>`;
   const tog=(id,btn)=>{ const b=document.getElementById(btn); if(b) b.addEventListener('click',()=>{ const c=document.getElementById(id); const show=c.style.display==='none'; if(show && id==='solar-form-card') cancelEditSolar(); c.style.display=show?'':'none'; if(show) c.scrollIntoView({behavior:'smooth',block:'start'}); }); };
-  tog('solar-cost-card','solar-cost-btn'); tog('solar-form-card','solar-add');
+  tog('solar-cost-card','solar-cost-btn'); tog('solar-form-card','solar-add'); tog('solar-import-card','solar-imp-btn');
 }
+
+/* ===== Importação de fatura EDP e produção Solplanet ===== */
+let pendingSolar = null;
+const PT_MES = { jan:1, fev:2, mar:3, abr:4, mai:5, jun:6, jul:7, ago:8, set:9, out:10, nov:11, dez:12 };
+function ptNum(x){ return parseFloat(String(x).replace(/\./g,'').replace(',','.')); }
+function ptMes(w){ return PT_MES[String(w).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').slice(0,3)]; }
+function isoD(y,m,d){ return y+'-'+String(m).padStart(2,'0')+'-'+String(d).padStart(2,'0'); }
+function parseEdpText(t){
+  const o = {};
+  const pm = t.match(/Per[ií]odo de fatura[cç][aã]o:\s*(\d{1,2})\s+de\s+(\w+)(?:\s+(\d{4}))?\s+a\s+(\d{1,2})\s+de\s+(\w+)\s+(\d{4})/i);
+  if(!pm) return null;
+  const m1 = ptMes(pm[2]), m2 = ptMes(pm[5]), y2 = Number(pm[6]);
+  const y1 = pm[3] ? Number(pm[3]) : (m1 > m2 ? y2-1 : y2);
+  o.inicio = isoD(y1,m1,Number(pm[1])); o.fim = isoD(y2,m2,Number(pm[4]));
+  const em = t.match(/emitido a:\s*(\d{1,2})\s+de\s+(\w+)\s+(\d{4})/i); if(em) o.emissao = isoD(Number(em[3]), ptMes(em[2]), Number(em[1]));
+  const tp = t.match(/a pagar\?\s*(?:A\s+B\s+C\s+D\s*)?([\d.,]+)\s*€/i); if(tp) o.total = ptNum(tp[1]);
+  const db = t.match(/a partir de:[\s\S]{0,80}?(\d{1,2})\s+(jan|fev|mar|abr|mai|jun|jul|ago|set|out|nov|dez)\s+(\d{4})/i); if(db) o.debito = isoD(Number(db[3]), ptMes(db[2]), Number(db[1]));
+  const pt = t.match(/(\d+(?:,\d+)?)\s*kVA\s*-\s*(\w+)/i); if(pt){ o.potenciaKVA = ptNum(pt[1]); o.tarifa = pt[2]; }
+  const re = /(\d{1,2})\s+([a-zç]{3})\s+a\s+(\d{1,2})\s+([a-zç]{3})\s+(\d{4})\s+(\d+(?:,\d+)?)\s*kWh\s+([\d,]+)\s*€\s+([\d,]+)\s*€(?:\s+(\d+)%\s*\(-?([\d,]+)\s*€\))?\s+([\d,]+)\s*€/gi;
+  let x, kwh = 0, net = 0, price = null, disc = null, found = false;
+  while((x = re.exec(t))){
+    const m2x = ptMes(x[4]), y = Number(x[5]), m1x = ptMes(x[2]);
+    const ini = isoD(m1x > m2x ? y-1 : y, m1x, Number(x[1]));
+    if(ini < o.inicio) continue;
+    found = true; kwh += ptNum(x[6]); net += ptNum(x[11]); price = ptNum(x[7]); if(x[9]) disc = Number(x[9]);
+  }
+  if(found){ o.kwhFaturados = kwh; o.energiaCusto = Math.round(net*100)/100; o.precoEnergiaKwh = price; if(disc) o.descontoPct = disc; }
+  const pw = t.match(/Pot[eê]ncia\s*\([\d,]+\s*kVA\)\s+[\s\S]{0,40}?(\d+)\s*dias\s+([\d,]+)\s*€\s+([\d,]+)\s*€/i); if(pw){ o.precoPotenciaDia = ptNum(pw[2]); o.potenciaCusto = ptNum(pw[3]); }
+  const ie = t.match(/IEC\s+(\d+(?:,\d+)?)\s*kWh\s+([\d,]+)\s*€/i); o.precoIEC = ie ? ptNum(ie[2]) : 0.001;
+  const cav = t.match(/Contribui[cç][aã]o Audiovisual\s+1 m[eê]s\s+([\d,]+)\s*€/i); if(cav) o.cav = ptNum(cav[1]);
+  const iva = /IVA\s*\([^)]*\)\s*[\d.,]+\s*€\s*(\d+)\s*%/gi; let v, taxas = [];
+  while((v = iva.exec(t))) taxas.push(Number(v[1]));
+  o.ivaEnergia = taxas.indexOf(6) >= 0 ? 6 : 23;
+  if(o.kwhFaturados > 0 && o.energiaCusto != null){
+    o.precoCompra = Math.round(((o.energiaCusto/o.kwhFaturados)*(1+o.ivaEnergia/100) + o.precoIEC*1.23)*10000)/10000;
+  }
+  return o;
+}
+function kwhNum(v){ if(v==null||v==='') return null; const n = parseFloat(String(v).replace(/[^\d.\-]/g,'')); return isNaN(n) ? null : n; }
+function parseSolplanetRows(rows){
+  if(!rows || rows.length < 3) return null;
+  const hdr = rows[0], mi = hdr.findIndex(c=>typeof c==='string' && /^\d{4}-\d{2}$/.test(c.trim()));
+  if(mi < 0) return null;
+  let dr = -1; for(let i=2;i<rows.length;i++){ if(rows[i] && rows[i].some(c=>c!=null && c!=='')){ dr = i; break; } }
+  if(dr < 0) return null;
+  const row = rows[dr], find = (re, fb) => { const i = hdr.findIndex(c=>typeof c==='string' && re.test(c)); return i >= 0 ? i : fb; };
+  const dias = [];
+  for(let c=mi;c<hdr.length+40;c++){ const d = Number(rows[1] && rows[1][c]); if(!(d>=1)) continue; const v = row[c]; if(v!=null && v!=='') dias[d-1] = Number(v)||0; }
+  const o = { month: hdr[mi].trim(), dias: Array.from(dias, v=>v==null?null:v) };
+  o.compra = kwhNum(row[find(/compra/i,7)]); o.injecao = kwhNum(row[find(/inje/i,8)]); o.consumo = kwhNum(row[find(/^consumo/i,9)]);
+  o.geracao = kwhNum(row[find(/gera[cç][aã]o no lado ca/i,10)]); o.horas = kwhNum(row[find(/horas equiv/i,12)]);
+  o.kwp = kwhNum(row[find(/capacidade/i,5)]); o.modelo = String(row[find(/^modelo/i,3)]||'').trim();
+  const lg = String(row[find(/grid connection|liga[cç][aã]o/i,6)]||'').match(/\d{4}-\d{2}-\d{2}/); o.ligacao = lg ? lg[0] : '';
+  if(o.geracao == null) o.geracao = Math.round(dias.reduce((a,b)=>a+(b||0),0)*10)/10;
+  return o;
+}
+function solarProdPeriodo(inicio, fim){
+  const prod = state.solar.producao || {}; let kwh = 0, inj = 0, falta = 0, dias = 0, mesesFalta = {};
+  const d0 = new Date(inicio+'T00:00:00Z'), d1 = new Date(fim+'T00:00:00Z');
+  for(let d=new Date(d0); d<=d1; d.setUTCDate(d.getUTCDate()+1)){
+    dias++;
+    const k = d.toISOString().slice(0,7), day = d.getUTCDate(), m = prod[k], v = m && m.dias ? m.dias[day-1] : null;
+    if(v == null){ falta++; mesesFalta[k] = 1; continue; }
+    kwh += v; if(m.injecao != null && m.geracao > 0) inj += m.injecao * v / m.geracao;
+  }
+  return { kwh: Math.round(kwh*10)/10, inj: Math.round(inj*10)/10, falta, dias, mesesFalta: Object.keys(mesesFalta) };
+}
+function loadScriptOnce(url){
+  return new Promise((res,rej)=>{ if(document.querySelector('script[src="'+url+'"]')) return res(); const sc = document.createElement('script'); sc.src = url; sc.onload = res; sc.onerror = ()=>rej(new Error('Não foi possível carregar '+url)); document.head.appendChild(sc); });
+}
+async function solarPdfText(file){
+  await loadScriptOnce('https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js');
+  window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+  const pdf = await window.pdfjsLib.getDocument({ data: await file.arrayBuffer() }).promise;
+  let out = '';
+  for(let p=1;p<=pdf.numPages;p++){
+    const tc = await (await pdf.getPage(p)).getTextContent();
+    const it = tc.items.filter(i=>i.str && i.str.trim()).map(i=>({ s:i.str, x:i.transform[4], y:i.transform[5] })).sort((a,b)=> (Math.abs(a.y-b.y) < 3 ? a.x-b.x : b.y-a.y));
+    let last = null, line = [];
+    it.forEach(i=>{ if(last != null && Math.abs(i.y-last) >= 3){ out += line.join(' ')+'\n'; line = []; } line.push(i.s); last = i.y; });
+    if(line.length) out += line.join(' ')+'\n';
+  }
+  return out;
+}
+async function solarXlsxRows(file){
+  await loadScriptOnce('https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js');
+  const wb = window.XLSX.read(await file.arrayBuffer(), { type:'array' });
+  return window.XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header:1, raw:true, defval:null });
+}
+const fK = n => (Math.round(n*10)/10).toString().replace('.',',')+' kWh';
+const fD = d => d.slice(8,10)+'/'+d.slice(5,7)+'/'+d.slice(0,4);
+async function handleSolarFiles(files){
+  const out = document.getElementById('solar-import-out'); out.innerHTML = '<p class="field-hint">A ler...</p>';
+  const lines = [], warns = []; let fat = null, meses = [];
+  for(const f of files){
+    try{
+      if(/\.pdf$/i.test(f.name)){
+        const o = parseEdpText(await solarPdfText(f));
+        if(!o){ warns.push(f.name+': não encontrei o período de faturação (não parece uma fatura EDP).'); continue; }
+        fat = o;
+      } else {
+        const o = parseSolplanetRows(await solarXlsxRows(f));
+        if(!o){ warns.push(f.name+': não reconheci o formato do relatório Solplanet.'); continue; }
+        state.solar.producao[o.month] = { dias:o.dias, compra:o.compra, injecao:o.injecao, consumo:o.consumo, geracao:o.geracao, horas:o.horas };
+        if(o.kwp || o.modelo) state.solar.sistema = { kwp:o.kwp, modelo:o.modelo, ligacao:o.ligacao };
+        if(!state.solar.dataInstalacao && o.ligacao) state.solar.dataInstalacao = o.ligacao;
+        meses.push(o);
+      }
+    }catch(e){ console.error(e); warns.push(f.name+': '+(e.message||'erro ao ler.')); }
+  }
+  if(meses.length){ saveState(); lines.push('<b>Produção guardada</b>: '+meses.map(m=>m.month+' ('+fK(m.geracao)+', '+m.dias.filter(v=>v!=null).length+' dias)').join('; ')+(state.solar.sistema&&state.solar.sistema.modelo?'. Inversor '+escapeHtml(state.solar.sistema.modelo)+', '+String(state.solar.sistema.kwp).replace('.',',')+' kWp.':'')); }
+  pendingSolar = null;
+  if(fat){
+    const p = solarProdPeriodo(fat.inicio, fat.fim);
+    lines.push('<b>Fatura EDP</b>: período '+fD(fat.inicio)+' a '+fD(fat.fim)+(fat.total!=null?', a pagar '+fmtMoney(fat.total):'')+(fat.debito?' (débito a '+fD(fat.debito)+')':'')+'.');
+    lines.push('Energia da rede faturada: '+(fat.kwhFaturados!=null?fK(fat.kwhFaturados):'não encontrei')+(fat.precoEnergiaKwh?' a '+String(fat.precoEnergiaKwh).replace('.',',')+' €/kWh':'')+(fat.descontoPct?' com '+fat.descontoPct+'% de desconto':'')+'. Potência '+(fat.potenciaKVA?String(fat.potenciaKVA).replace('.',',')+' kVA':'?')+(fat.tarifa?', tarifa '+escapeHtml(fat.tarifa):'')+(fat.potenciaCusto?', '+fmtMoney(fat.potenciaCusto)+' no período':'')+'.');
+    if(fat.precoCompra) lines.push('Preço de compra calculado: '+String(fat.precoCompra).replace('.',',')+' €/kWh (energia com desconto e IVA '+fat.ivaEnergia+'% mais IEC). Não há venda de excedente na fatura, por isso o preço de venda fica a 0.');
+    lines.push('Produção no período: '+fK(p.kwh)+' em '+(p.dias-p.falta)+' de '+p.dias+' dias; vendidos estimados '+fK(p.inj)+' (injeção mensal do inversor repartida pela produção de cada dia).');
+    const ms = (state.solar.producao||{}); const cmp = fat.fim.slice(0,7);
+    if(p.falta) warns.push('Faltam '+p.falta+' dias de produção ('+p.mesesFalta.join(', ')+'). Importa também o Excel desses meses e volta a ler a fatura.');
+    pendingSolar = { fatura: { emissao:fat.emissao, debito:fat.debito, total:fat.total, potenciaKVA:fat.potenciaKVA, tarifa:fat.tarifa, descontoPct:fat.descontoPct||null, kwhFaturados:fat.kwhFaturados, precoEnergiaKwh:fat.precoEnergiaKwh, energiaCusto:fat.energiaCusto, precoPotenciaDia:fat.precoPotenciaDia, potenciaCusto:fat.potenciaCusto, cav:fat.cav, ivaEnergia:fat.ivaEnergia }, injEst: true, fat, p };
+  }
+  out.innerHTML = lines.map(l=>'<p style="margin:4px 0;">'+l+'</p>').join('') + warns.map(w=>'<p style="margin:4px 0;color:#b3261e;">'+escapeHtml(w)+'</p>').join('') + (fat ? '<button type="button" class="btn" id="solar-fill" style="margin-top:8px;">Preencher o registo</button>' : '');
+  const fb = document.getElementById('solar-fill'); if(fb) fb.onclick = solarFillForm;
+  renderSolarAll(); document.getElementById('solar-import-card').style.display = '';
+  if(fat && !warns.length) {}
+}
+function solarFillForm(){
+  if(!pendingSolar) return;
+  const f = pendingSolar.fat, p = pendingSolar.p, set = (id,v)=>{ document.getElementById(id).value = v; };
+  const ex = state.solar.registos.find(r=>r.fim === f.fim && r.inicio === f.inicio);
+  cancelEditSolar();
+  set('solar-inicio', f.inicio); set('solar-fim', f.fim); updateSolarDiasHint();
+  set('solar-kwh-produzidos', p.kwh); set('solar-kwh-vendidos', Math.min(p.inj, p.kwh));
+  set('solar-kwh-autoconsumo',''); set('solar-preco-venda', ex ? ex.precoVenda : 0);
+  set('solar-preco-compra', f.precoCompra != null ? f.precoCompra : (ex ? ex.precoCompra : ''));
+  set('solar-kwh-comprados', f.kwhFaturados != null ? f.kwhFaturados : ''); set('solar-kwh-usados','');
+  if(ex){ editingSolarId = ex.id; document.getElementById('solar-form-submit').textContent = 'Guardar alterações'; document.getElementById('solar-form-cancel').style.display = 'inline-block'; }
+  document.getElementById('solar-form-card').style.display = '';
+  document.getElementById('form-solar').scrollIntoView({behavior:'smooth', block:'start'});
+}
+function solarAttach(r){
+  if(pendingSolar && pendingSolar.fatura){ r.fatura = pendingSolar.fatura; r.injecaoEstimada = true; }
+  pendingSolar = null;
+  const o = document.getElementById('solar-import-out'); if(o) o.innerHTML = '';
+  const fi = document.getElementById('solar-files'); if(fi) fi.value = '';
+}
+document.getElementById('solar-files').addEventListener('change', e=>{ const fl = Array.from(e.target.files||[]); if(fl.length) handleSolarFiles(fl); });
+window.__solarParse = { parseEdpText, parseSolplanetRows, solarProdPeriodo };
 function renderSolarAll(){
   document.getElementById('solar-custo').value = state.solar.custoInstalacao || '';
   document.getElementById('solar-data-install').value = state.solar.dataInstalacao || '';
@@ -3224,7 +3382,7 @@ function defaultState(){
     savingsCongrats: { afonso:{}, leonor:{} },
     salaryChoice: { afonso:{}, leonor:{} },
     gainLossHistory: [],
-    solar: { custoInstalacao: 0, dataInstalacao: '', registos: [] },
+    solar: { custoInstalacao: 0, dataInstalacao: '', registos: [], producao: {}, sistema: null },
     cgd: {
       items: [
         { id: 'cgd-renda', name: 'Renda / Prestação', amount: 1132.67 },
@@ -3296,6 +3454,7 @@ function loadFromParsed(parsed){
   merged.gainLossHistory = Array.isArray(parsed.gainLossHistory) ? parsed.gainLossHistory : [];
   merged.solar = Object.assign({ custoInstalacao: 0, dataInstalacao: '', registos: [] }, parsed.solar||{});
   merged.solar.registos = Array.isArray(merged.solar.registos) ? merged.solar.registos : [];
+  if(!merged.solar.producao || typeof merged.solar.producao!=='object') merged.solar.producao = {};
   const defaultCgd = defaultState().cgd;
   merged.cgd = Object.assign({}, defaultCgd, parsed.cgd||{});
   merged.cgd.items = Array.isArray(merged.cgd.items) && merged.cgd.items.length ? merged.cgd.items : defaultCgd.items;
@@ -4307,7 +4466,7 @@ const CA_EXTRA_COLOR = '#8e6bd8';
 function buildCompositionLegend(segments, extras){
   const tot = segments.reduce((a,x)=>a+Math.max(0,x.value),0) || 1;
   const ex = (extras||[]).filter(x=>x.value>0.004).map(x=>`<span class="cr-chip cr-excl" title="Não está somado ao total"><span class="cr-top"><i style="background:${x.color};"></i><span class="cr-name">${x.label}</span></span><b class="money-blur">${fmtMoney(x.value)}</b></span>`).join('');
-  return segments.map(x => `<span class="cr-chip${x.sv?' sv-chip':''}"${x.sv?` data-sv-owner="${x.sv}" title="Ver contas"`:''}><span class="cr-top"><i style="background:${x.color};"></i><span class="cr-name">${x.label}</span><em class="cr-pct">${Math.round(Math.max(0,x.value)/tot*100)}%</em></span><b class="money-blur">${fmtMoney(x.value)}</b></span>`).join('') + ex;
+  return segments.map(x => `<span class="cr-chip${(x.sv||x.iv)?' sv-chip':''}"${x.sv?` data-sv-owner="${x.sv}" title="Ver contas"`:''}${x.iv?` data-iv-owner="${x.iv}" title="Ver investimentos"`:''}><span class="cr-top"><i style="background:${x.color};"></i><span class="cr-name">${x.label}</span><em class="cr-pct">${Math.round(Math.max(0,x.value)/tot*100)}%</em></span><b class="money-blur">${fmtMoney(x.value)}</b></span>`).join('') + ex;
 }
 function buildDateAlignedLineChart(series, opts){
   opts = opts || {};
@@ -4898,7 +5057,7 @@ function renderCategoryBreakdown(containerId, byCategory){
 }
 function liveBalances(){
   const b = Object.assign({}, currentBalances());
-  OWNERS.forEach(o=>{
+  OWNERS.forEach(o=>{ b[accKey(o,'poupanca')] = savingsBreakdown(o).total;
     const ps=(state.investmentProducts||[]).filter(p=>p.owner===o && p.type!=='Depósito a prazo' && p.type!=='Certificados de Aforro');
     if(ps.length) b[accKey(o,'investimento')] = ps.reduce((t,p)=>t+(Number(p.currentValue)||0),0);
   });
@@ -4912,7 +5071,7 @@ function renderDashboard(){
   const afonsoAccounts = [
     { label:'Conta à ordem', value: bal.afonso_corrente, color:'#e34948' },
     { label:'Poupança', value: bal.afonso_poupanca, color:'#eda100', sv:'afonso' },
-    { label:'Investimentos', value: bal.afonso_investimento, color:'#2a78d6' },
+    { label:'Investimentos', value: bal.afonso_investimento, color:'#2a78d6', iv:'afonso' },
   ];
   document.getElementById('afonso-hero-legend').innerHTML = buildCompositionLegend(afonsoAccounts, [{label:'Certificados de Aforro', value:caValueOf('afonso'), color:CA_EXTRA_COLOR}]);
   document.getElementById('afonso-hero-composition').innerHTML = buildCompositionBar(afonsoAccounts);
@@ -4921,7 +5080,7 @@ function renderDashboard(){
   const leonorAccounts = [
     { label:'Conta à ordem', value: bal.leonor_corrente, color:'#e34948' },
     { label:'Poupança', value: bal.leonor_poupanca, color:'#eda100', sv:'leonor' },
-    { label:'Investimentos', value: bal.leonor_investimento, color:'#2a78d6' },
+    { label:'Investimentos', value: bal.leonor_investimento, color:'#2a78d6', iv:'leonor' },
   ];
   document.getElementById('leonor-hero-legend').innerHTML = buildCompositionLegend(leonorAccounts, [{label:'Certificados de Aforro', value:caValueOf('leonor'), color:CA_EXTRA_COLOR}]);
   document.getElementById('leonor-hero-composition').innerHTML = buildCompositionBar(leonorAccounts);
@@ -6657,6 +6816,22 @@ function openSavSubsModal(owner){
   };
 }
 window.openSavSubsModal = openSavSubsModal;
+function openInvSumModal(owner){
+  let m = document.getElementById('invsum-modal');
+  if(!m){ m = document.createElement('div'); m.className='modal-overlay'; m.id='invsum-modal'; document.body.appendChild(m);
+    m.addEventListener('click', e=>{ if(e.target===m) m.classList.remove('show'); }); }
+  const nm = OWNER_LABEL[owner], ps = (state.investmentProducts||[]).filter(p=>p.owner===owner && p.type!=='Depósito a prazo' && p.type!=='Certificados de Aforro');
+  const tot = liveBalances()[accKey(owner,'investimento')]||0;
+  const row = p => `<div class="sv-row"><div class="sv-n"><b>${escapeHtml(p.name)}</b> <span class="muted">${escapeHtml(p.type)}${p.bank?' · '+escapeHtml(p.bank):''}</span></div><div class="sv-r"></div><div class="sv-a money-blur">${fmtMoney(Number(p.currentValue)||0)}</div><span></span></div>`;
+  const used = ps.reduce((a,p)=>a+(Number(p.currentValue)||0),0), rest = Math.max(0, tot-used);
+  m.innerHTML = `<div class="modal-box"><div class="modal-title">Investimentos de ${escapeHtml(nm)}</div>
+    <div class="modal-body"><div class="sv-list">${ps.map(row).join('')}${rest>0.004?`<div class="sv-row"><div class="sv-n"><b>Restante</b></div><div class="sv-r"></div><div class="sv-a money-blur">${fmtMoney(rest)}</div><span></span></div>`:''}${!ps.length&&rest<=0.004?'<p class="empty">Sem investimentos.</p>':''}</div>
+    <div class="sv-tot"><span>Total</span><b class="money-blur">${fmtMoney(tot)}</b><span></span></div></div>
+    <div class="modal-actions"><button class="btn secondary" id="iv-close">Fechar</button></div></div>`;
+  m.classList.add('show');
+  m.querySelector('#iv-close').onclick = ()=>m.classList.remove('show');
+}
+window.openInvSumModal = openInvSumModal;
 function computeBackfilledProjection(anchorMonth){
   const nowKey = monthKey(new Date());
   const realByMonthLocal = {};
@@ -7727,7 +7902,7 @@ function ivProj(p,years){
   let b=Number(p.currentValue)||0; const mc=Number(p.monthlyContribution)||0, k=todayISO().slice(0,7);
   for(let m=1;m<=years*12;m++){ const r=Math.pow(1+(Number(ivRateAt(p,addMonths(k,m)+'-01'))||0)/100,1/12)-1; b=(b+mc)*(1+r); } return b; }
 function ivCycleKey(owner){ return computeCycleStart(owner) || computeCycleList().slice(-1)[0].start; }
-function ivPending(){ if(!featOn('investimentos')) return []; return state.investmentProducts.filter(p=>{ ivEnsure(p); if(p.type==='Certificados de Aforro' && p.holdings.some(h=>h.ca)) return false; if(!(Number(p.monthlyContribution)>0)) return false; const k=ivCycleKey(p.owner); return !p.contribs.some(c=>c.cycle===k); }); }
+function ivPending(){ if(!featOn('investimentos')) return []; return state.investmentProducts.filter(p=>{ ivEnsure(p); if(p.type==='Certificados de Aforro' && p.holdings.some(h=>h.ca)) return false; if(!(Number(p.monthlyContribution)>0)) return false; const k=ivCycleKey(p.owner); return !p.contribs.some(c=>c.viaT ? c.date>=k : c.cycle===k); }); }
 function ivUpdateDot(){ const b=document.querySelector('.navlist button[data-view="investimentos"]'); if(!b) return; let d=b.querySelector('.nav-dot'); const n=ivPending().length; if(n&&!d){ d=document.createElement('span'); d.className='nav-dot'; b.appendChild(d); } if(d) d.style.display=n?'':'none'; }
 function pprLockNote(p){
   const ds=(p.contribs||[]).map(c=>c.date).filter(Boolean).sort();
@@ -7748,7 +7923,7 @@ function ivSrcTransfer(p, src, amount, date, old){
   if(!(amount>0) || !src || src==='novo' || src===dest){ if(t) state.transfers = state.transfers.filter(x=>x!==t); return null; }
   if(!t){ t = { id: uid(), prodId: p.id }; state.transfers.push(t); }
   Object.assign(t,{ date: date||todayISO(), fromOwner:p.owner, fromType:src, toOwner:p.owner, toType:dest, amount, desc:'Reforço '+p.name });
-  if(dest==='poupanca') t.toSub='p:'+p.id; else delete t.toSub;
+  t.toSub='p:'+p.id;
   return t.id;
 }
 function ivSave(msg){ saveState(); renderAll(); if(msg) showToast(msg); }
@@ -7963,6 +8138,13 @@ function dpForm(container,pid){
     p.reforcos.push({id:uid(),date,amount:amt,rate,trId:trId||undefined}); p.currentValue=(Number(p.currentValue)||0)+amt; p.valueLog.push({date:todayISO(),value:p.currentValue}); ivSave('Reforço registado.');
   };
 }
+function ivEntries(p){
+  ivEnsure(p);
+  const cs=p.contribs.filter(c=>Number(c.amount)>0).slice().sort((a,b)=>a.date<b.date?1:-1);
+  if(!cs.length) return '';
+  const rows=cs.map(c=>`<div class="iv-hrow"><div class="iv-hn"><b>Entrada de ${formatDatePT(c.date)}</b><span>${c.trId?'ligada a uma transferência':'registada no cartão'}</span></div><div class="iv-hv"><b>${fmtMoney(c.amount)}</b></div></div>`).join('');
+  return `<div class="iv-hl"><div class="iv-hh"><span>Entradas · ${cs.length}</span></div>${rows}</div>`;
+}
 function ivHList(p){
   if(p.type==='Depósito a prazo'){ ivEnsure(p); return dpList(p); }
   if(p.type==='Certificados de Aforro'){ ivEnsure(p); return caList(p); }
@@ -8080,7 +8262,7 @@ function renderInvHero(){
   document.getElementById('inv-add').addEventListener('click',ivEditReset); tog('inv-form-card','inv-add'); tog('inv-desired-card','inv-desired-btn');
 }
 function ivCardAct(p){
-  ivEnsure(p); const k=ivCycleKey(p.owner), c=p.contribs.find(x=>x.cycle===k);
+  ivEnsure(p); const k=ivCycleKey(p.owner), c=p.contribs.find(x=>x.cycle===k && !x.viaT);
   if(p.type==='Depósito a prazo') return `<button type="button" class="btn secondary" data-ivval="${p.id}">Valor atual</button>`;
   return `<button type="button" class="btn secondary" data-ivreg="${p.id}">${c?(c.amount>0?'✓ '+fmtMoney(c.amount)+' neste ciclo':'✓ Não investi'):'Registar investimento'}</button>${(p.type==='Certificados de Aforro' && p.holdings.some(h=>h.ca)) ? '' : `<button type="button" class="btn secondary" data-ivval="${p.id}">Valor atual</button>`}`;
 }
@@ -8088,7 +8270,7 @@ function ivPop(container,id,mode){
   const p=state.investmentProducts.find(x=>x.id===id), pop=container.querySelector(`[data-pop="${id}"]`); if(!p||!pop) return;
   if(pop.dataset.m===mode && pop.style.display!=='none'){ pop.style.display='none'; return; }
   pop.dataset.m=mode; pop.style.display='';
-  const k=ivCycleKey(p.owner), c=p.contribs.find(x=>x.cycle===k);
+  const k=ivCycleKey(p.owner), c=p.contribs.find(x=>x.cycle===k && !x.viaT);
   pop.innerHTML = mode==='reg'
     ? `<div class="sim-fields" style="margin:0;"><label class="sim-f"><span>Quanto?</span><span class="set-pill"><input type="number" min="0" step="0.01" value="${c?c.amount:(p.monthlyContribution||0)}"><b>€</b></span></label>${ivSrcSelect(p)}<button type="button" class="btn">${c?'Atualizar':'Registar'}</button></div>`
     : `<span class="set-pill"><input type="number" min="0" step="0.01" value="${p.currentValue}"><b>€ hoje</b></span><button type="button" class="btn">Guardar</button>`;
@@ -8126,7 +8308,7 @@ function renderInvGroup(container, products, isDPg){
       ${dpc?'<div class="fu-acc" style="margin:6px 0;">Não conta para o total dos investimentos</div>':`<div class="fu-bar"><i style="width:${((Number(p.currentValue)||0)/total*100).toFixed(1)}%; background:#3d6f8e;"></i></div>
       <div class="fu-acc" style="margin-top:4px;">${((Number(p.currentValue)||0)/total*100).toFixed(0)}% da carteira</div>`}
       <div class="iv-kv"><div><span>${isCA?'Taxa média':('Taxa'+(p.rates&&p.rates.length>1?' (hoje)':''))}</span><b>${isCA?caAvgRate(p):ivRateAt(p,todayISO())}%</b></div><div><span>Por mês</span><b>${fmtMoney(p.monthlyContribution||0)}</b></div><div><span>Em 5 anos</span><b style="color:#1f8a5c;">${fmtMoney(ivProj(p,5))}</b></div><div><span>Em 10 anos</span><b style="color:#1f8a5c;">${fmtMoney(ivProj(p,10))}</b></div></div>
-      ${ivHList(p)}${isCA?'':`<div class="iv-act">${ivCardAct(p)}</div><div class="iv-pop" data-pop="${p.id}" style="display:none;"></div>
+      ${ivHList(p)}${isCA||p.type==='Depósito a prazo'?'':ivEntries(p)}${isCA?'':`<div class="iv-act">${ivCardAct(p)}</div><div class="iv-pop" data-pop="${p.id}" style="display:none;"></div>
       <div class="fu-acc" style="margin-top:10px;"><a href="${liq.link}" target="_blank" rel="noopener" style="color:var(--savings);">${liq.linkLabel}</a></div>`}
     </div>`;
   };
@@ -8919,7 +9101,41 @@ function ensureMonthModeCycles(){
   });
   return changed;
 }
+function syncProdTransfers(){
+  // Cada transferência para uma poupança a prazo vira um reforço no cartão dela (e vice-versa), sem duplicar.
+  let ch=false;
+  (state.investmentProducts||[]).filter(p=>p.type==='Depósito a prazo').forEach(p=>{
+    ivEnsure(p); const sub='p:'+p.id;
+    const linked=new Set(p.reforcos.filter(r=>r.trId).map(r=>r.trId));
+    state.transfers.filter(t=>t.toSub===sub && !linked.has(t.id)).forEach(t=>{
+      const amt=Number(t.amount)||0;
+      const r=p.reforcos.find(r=>!r.trId && Math.abs((Number(r.amount)||0)-amt)<0.005 && r.date===t.date);
+      if(r){ r.trId=t.id; ch=true; return; }
+      p.reforcos.push({id:uid(),date:t.date,amount:amt,rate:Number(ivRateAt(p,t.date))||0,trId:t.id});
+      p.currentValue=(Number(p.currentValue)||0)+amt; p.valueLog.push({date:todayISO(),value:p.currentValue}); ch=true;
+    });
+    p.reforcos.filter(r=>r.trId && !state.transfers.some(t=>t.id===r.trId)).forEach(r=>{
+      p.currentValue=Math.max(0,(Number(p.currentValue)||0)-(Number(r.amount)||0)); p.reforcos=p.reforcos.filter(x=>x!==r); ch=true;
+    });
+  });
+  (state.investmentProducts||[]).filter(p=>p.type!=='Depósito a prazo' && p.type!=='Certificados de Aforro').forEach(p=>{
+    ivEnsure(p); const sub='p:'+p.id;
+    p.contribs.forEach(c=>{ if(String(c.cycle).indexOf('t:')===0){ c.cycle=c.date; c.viaT=true; ch=true; } });
+    const linked=new Set(p.contribs.filter(c=>c.trId).map(c=>c.trId));
+    state.transfers.filter(t=>t.toSub===sub && !linked.has(t.id)).forEach(t=>{
+      const amt=Number(t.amount)||0;
+      p.contribs.push({cycle:t.date,date:t.date,amount:amt,trId:t.id,viaT:true});
+      p.currentValue=(Number(p.currentValue)||0)+amt; p.valueLog.push({date:todayISO(),value:p.currentValue}); ch=true;
+    });
+    p.contribs.filter(c=>c.trId && !state.transfers.some(t=>t.id===c.trId)).forEach(c=>{
+      p.currentValue=Math.max(0,(Number(p.currentValue)||0)-(Number(c.amount)||0)); p.contribs=p.contribs.filter(x=>x!==c); ch=true;
+    });
+  });
+  state.transfers.forEach(t=>{ if(t.fromSub && String(t.fromSub).indexOf('p:')===0 && t.prodAdj===undefined){ t.prodAdj=true; ch=true; } });
+  return ch;
+}
 function renderAll(){
+  try{ if(syncProdTransfers() && !isApplyingRemoteSnapshot) saveState(); }catch(e){ console.error(e); }
   try{ if(ensureMonthModeCycles() && !isApplyingRemoteSnapshot) saveState(); }catch(e){ console.error(e); }
   try{ applyFeatures(); renderFeatUIs(); renderCycleUIs(); }catch(e){ console.error(e); }
   applyOwnerNames();
@@ -9467,6 +9683,14 @@ function refreshXSubs(){
   [['x-de','x-de-sub'],['x-para','x-para-sub']].forEach(([a,b])=>{
     const sel=document.getElementById(a), sub=document.getElementById(b); if(!sel||!sub) return;
     const [o,t]=(sel.value||'').split('_');
+    if(t==='investimento'){
+      const ps=(state.investmentProducts||[]).filter(p=>p.owner===o && !p.inSavings && p.type!=='Depósito a prazo' && p.type!=='Certificados de Aforro');
+      if(!ps.length){ sub.style.display='none'; sub.innerHTML=''; return; }
+      const keep=sub.value;
+      sub.innerHTML=ps.map(p=>`<option value="p:${p.id}">${escapeHtml(p.name)} (${escapeHtml(p.type)}) - ${fmtMoney(Number(p.currentValue)||0)}</option>`).join('')+'<option value="">Sem produto (Investimentos em geral)</option>';
+      if(keep!==undefined && [...sub.options].some(op=>op.value===keep)) sub.value=keep;
+      sub.style.display=''; return;
+    }
     if(t!=='poupanca'){ sub.style.display='none'; sub.innerHTML=''; return; }
     const rows=savingsBreakdown(o).rows;
     if(rows.length<2 && !(state.savingsSubs||[]).some(x=>x.owner===o) && !rows.some(r=>r.kind==='prod')){ sub.style.display='none'; sub.innerHTML=''; return; }
@@ -9504,7 +9728,7 @@ document.getElementById('form-transferencia').addEventListener('submit', (ev)=>{
   const transfer = { id: uid(), date:data, fromOwner, fromType, toOwner, toType, amount:valor, desc };
   if(fromSub) transfer.fromSub = fromSub; if(toSub) transfer.toSub = toSub;
   state.transfers.push(transfer);
-  if(fromSub && String(fromSub).indexOf('p:')===0 && fromType==='poupanca'){ const pr=state.investmentProducts.find(x=>'p:'+x.id===fromSub); if(pr){ pr.currentValue=Math.max(0,(Number(pr.currentValue)||0)-valor); transfer.prodAdj=true; } }
+  if(fromSub && String(fromSub).indexOf('p:')===0 && (fromType==='poupanca'||fromType==='investimento')){ const pr=state.investmentProducts.find(x=>'p:'+x.id===fromSub); if(pr){ pr.currentValue=Math.max(0,(Number(pr.currentValue)||0)-valor); transfer.prodAdj=true; } }
   saveState();
   document.getElementById('x-valor').value = '';
   document.getElementById('x-desc').value = '';
@@ -9759,7 +9983,13 @@ document.getElementById('form-invest-produto').addEventListener('submit', (ev)=>
       Object.assign(p,{name,type,owner,currentValue,monthlyContribution,bank:banco||undefined,inSavings}); p.annualRate=ivRateAt(p,todayISO()); }
     ivEditReset(); document.getElementById('inv-form-card').style.display='none'; ivSave('Produto atualizado.'); return;
   }
-  state.investmentProducts.push({ id: uid(), name, type, owner, currentValue, monthlyContribution, annualRate, rates:[{from:document.getElementById('inv-taxa-desde').value||todayISO(),rate:annualRate}], initialValue: currentValue, startDate: todayISO(), contribs: [], valueLog: [], bank: banco||undefined, inSavings });
+  const orig = (document.getElementById('inv-origem')||{}).value || 'existente';
+  const destT = inSavings ? 'poupanca' : 'investimento';
+  const willTr = currentValue>0 && ['corrente','poupanca','investimento'].indexOf(orig)>=0 && orig!==destT;
+  const viaSync = willTr && type==='Depósito a prazo' && inSavings;
+  const newP = { id: uid(), name, type, owner, currentValue: viaSync?0:currentValue, monthlyContribution, annualRate, rates:[{from:document.getElementById('inv-taxa-desde').value||todayISO(),rate:annualRate}], initialValue: viaSync?0:currentValue, startDate: todayISO(), contribs: [], valueLog: [], bank: banco||undefined, inSavings };
+  state.investmentProducts.push(newP);
+  if(willTr) ivSrcTransfer(newP, orig, currentValue, todayISO(), null);
   saveState();
   document.getElementById('inv-nome').value = '';
   document.getElementById('inv-valor-atual').value = ''; document.getElementById('inv-taxa-desde').value = '';
@@ -9881,14 +10111,14 @@ document.getElementById('form-solar').addEventListener('submit', (ev)=>{
   }
   if(editingSolarId){
     const r = state.solar.registos.find(x=>x.id===editingSolarId);
-    if(r){ r.mes=mes; r.inicio=inicio; r.fim=fim; r.dias=dias; r.kwhProduzidos=kwhProduzidos; r.kwhVendidos=kwhVendidos; r.precoVenda=precoVenda; r.precoCompra=precoCompra; r.kwhComprados=kwhComprados; r.kwhUsados=kwhUsados; r.kwhAutoconsumo=kwhAutoconsumo; }
+    if(r){ r.mes=mes; r.inicio=inicio; r.fim=fim; r.dias=dias; r.kwhProduzidos=kwhProduzidos; r.kwhVendidos=kwhVendidos; r.precoVenda=precoVenda; r.precoCompra=precoCompra; r.kwhComprados=kwhComprados; r.kwhUsados=kwhUsados; r.kwhAutoconsumo=kwhAutoconsumo;  solarAttach(r); }
     saveState();
     cancelEditSolar();
     renderSolarAll();
     showToast('Registo atualizado.');
     return;
   }
-  state.solar.registos.push({ id: uid(), mes, inicio, fim, dias, kwhProduzidos, kwhVendidos, precoVenda, precoCompra, kwhComprados, kwhUsados, kwhAutoconsumo });
+  const recNew = { id: uid(), mes, inicio, fim, dias, kwhProduzidos, kwhVendidos, precoVenda, precoCompra, kwhComprados, kwhUsados, kwhAutoconsumo }; solarAttach(recNew); state.solar.registos.push(recNew);
   saveState();
   document.getElementById('form-solar').reset();
   document.getElementById('solar-dias-hint').textContent = '';
@@ -11214,6 +11444,7 @@ window.GUIA_PDF_B64="JVBERi0xLjQKJdPr6eEKMSAwIG9iago8PC9UaXRsZSAoZ3VpYS5odG1sKQo
     var url=URL.createObjectURL(new Blob([u],{type:'application/pdf'})), a=document.createElement('a'); a.href=url; a.download='Guia_Gestao_Financeira.pdf'; document.body.appendChild(a); a.click(); setTimeout(function(){URL.revokeObjectURL(url);a.remove();},4000);}catch(e){alert('Não foi possível gerar o PDF.');} }
   document.addEventListener('click', e=>{
     const c = e.target.closest('[data-sv-owner]'); if(c){ openSavSubsModal(c.dataset.svOwner); }
+    const c2 = e.target.closest('[data-iv-owner]'); if(c2){ openInvSumModal(c2.dataset.ivOwner); }
   }, true);
   document.addEventListener('click',function(e){ var t=e.target.closest&&e.target.closest('#gd-pdf,#gd-exp,#gd-imp'); if(!t)return;
     if(t.id==='gd-pdf')dl(); else if(t.id==='gd-exp'){var b=document.getElementById('btn-export'); b&&b.click();} else {var b2=document.getElementById('btn-import'); b2&&b2.click();} });
