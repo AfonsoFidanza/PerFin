@@ -3608,11 +3608,12 @@ function otherOwnerOf(owner){ return owner === 'afonso' ? 'leonor' : 'afonso'; }
 const LAGGED_RECEIVABLE_CATEGORIES = new Set(); // Água e Luz já não têm desfasamento — contam no próprio mês, tal como Renda/Internet.
 const RECEIVABLE_GROUPS = {
   fixas: { label: 'Renda + Internet' },
-  variaveis: { label: 'Água + Luz' }
+  variaveis: { label: 'Água + Luz' },
+  seguros: { label: 'Seguros' }
 };
 // Cada categoria de fatura conjunta pertence a um grupo do cartão "A receber". A Renda (que vem do
 // painel da CGD, não de lançamentos) também pertence ao grupo "fixas".
-const CYCLE_CATEGORY_GROUP = { 'Internet':'fixas', 'Água':'variaveis', 'Luz':'variaveis' };
+const CYCLE_CATEGORY_GROUP = { 'Internet':'fixas', 'Água':'variaveis', 'Luz':'variaveis', 'Seguro Casa':'seguros', 'Seguro Carro':'seguros' };
 
 // A fatia da Renda que a Leonor deve vem diretamente do valor que tens no painel CGD ("Renda /
 // Prestação"), menos 400€ de Ajuda, vezes a percentagem dela (34%).
@@ -3674,7 +3675,9 @@ function cycleGroupTotal(cycle, group){
   const paid = cycle.paidSoFar || 0;
   const f = raw('fixas');
   if(group === 'fixas') return f - Math.min(paid, Math.max(f,0));
-  return raw('variaveis') - Math.max(0, paid - Math.max(f,0));
+  const v = raw('variaveis'), rest1 = Math.max(0, paid - Math.max(f,0));
+  if(group === 'variaveis') return v - (raw('seguros') ? Math.min(rest1, Math.max(v,0)) : rest1);
+  return raw('seguros') - Math.max(0, rest1 - Math.max(v,0));
 }
 function cycleTotal(cycle){
   return cycle ? cycle.items.reduce((s,i)=> s + i.amount, 0) - (cycle.paidSoFar || 0) : 0;
@@ -3753,6 +3756,7 @@ function confirmReceivablePaid(owner, amountPaid){
   const parts = [];
   if(cycleGroupTotal(cycle,'fixas') > 0.005) parts.push(RECEIVABLE_GROUPS.fixas.label);
   if(cycleGroupTotal(cycle,'variaveis') > 0.005) parts.push(RECEIVABLE_GROUPS.variaveis.label);
+  if(cycleGroupTotal(cycle,'seguros') > 0.005) parts.push(RECEIVABLE_GROUPS.seguros.label);
   const entry = {
     id: uid(), type: 'receita', date: todayISO(), owner,
     category: 'Outro', amount: total,
@@ -5188,7 +5192,7 @@ function buildReceivableCardHtmlBase(owner){
   if(total <= 0.005){
     return `<div class="warn-ok">Nada a receber ${other === 'leonor' ? 'da ' : 'do '}${otherName} neste ciclo (${monthsLabel}). Para iniciar novo ciclo, clica em "Já recebi".</div>`;
   }
-  const groupHtml = ['fixas','variaveis'].map(group=>{
+  const groupHtml = ['fixas','variaveis','seguros'].map(group=>{
     const label = RECEIVABLE_GROUPS[group].label;
     const gTotal = cycleGroupTotal(cycle, group);
     const items = cycle.items.filter(i => i.group === group);
@@ -5235,7 +5239,7 @@ function renderReceivableTotal(owner){
   if(!container) return;
   let html = '';
   let total = 0;
-  ['fixas','variaveis'].forEach(group=>{
+  ['fixas','variaveis','seguros'].forEach(group=>{
     const amt = receivableOwed(owner, group);
     total += amt;
     html += `<div class="allowance-row"><span>${RECEIVABLE_GROUPS[group].label}</span><span class="num">${fmtMoney(amt)}</span></div>`;
@@ -5250,7 +5254,7 @@ function renderReceivable(owner){
   let mortgageHtml = '';
   if(isMortgageActiveNow() && state.mortgage.payer === owner){
     const amortizationOwed = computeMortgageMonthlyExtraForOwner(other);
-    const total = receivableOwed(owner, 'fixas') + receivableOwed(owner, 'variaveis') + amortizationOwed;
+    const total = receivableOwed(owner, 'fixas') + receivableOwed(owner, 'variaveis') + receivableOwed(owner, 'seguros') + amortizationOwed;
     mortgageHtml = `
       <hr style="border:none; border-top:1px solid var(--border); margin:14px 0;">
       <div class="grid grid-2">
@@ -8959,7 +8963,7 @@ function openOwedModal(owner){
   const other = otherOwnerOf(owner), cur = state.receivableCycles[owner].current;
   const items = ((cur && !cur.paid) ? cur.items : []).concat(receivableLiveItems(owner));
   let total = 0, html = '';
-  ['fixas','variaveis'].forEach(g=>{
+  ['fixas','variaveis','seguros'].forEach(g=>{
     const its = items.filter(i=>i.group===g); if(!its.length) return;
     html += `<div style="margin-top:12px;font-weight:600;">${RECEIVABLE_GROUPS[g].label}</div>`;
     its.forEach(i=>{ total += i.amount; const when = i.month ? monthLabel(i.month) : (i.date ? formatDatePT(i.date) : '');
@@ -8973,7 +8977,7 @@ function renderQCards(owner){
   const mKey = monthKey(new Date()), a = computeSavingsAdvice(owner), other = otherOwnerOf(owner);
   const spent = computeActualPersonalSpend(owner, mKey), left = a.budget - spent;
   const rec = Math.max(0, a.recommended);
-  const owed = receivableOwed(owner,'fixas') + receivableOwed(owner,'variaveis');
+  const owed = receivableOwed(owner,'fixas') + receivableOwed(owner,'variaveis') + receivableOwed(owner,'seguros');
   const dual = !document.body.classList.contains('single-user');
   let html = '';
   const ph2Pending = owner==='afonso' && state.cgd.phased && !state.cgd.phase2 && state.cgd.salaryAmount > 0;
