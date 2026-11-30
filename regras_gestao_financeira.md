@@ -13,6 +13,11 @@
 - `style.css` — todo o CSS.
 - `app.js` — todo o JavaScript da app (script clássico, carregado no fim do `<body>`, sem `defer`).
 - `guias/` — os guias em PDF, descarregados só quando são abertos.
+- `manifest.json` + `icons/` — tornam a app instalável (PWA) com o nome **PerFin**. Os ícones
+  são gerados a partir do logo original (`perfin_4.png`, 1024×1024, fundo `#14213D`).
+  Os caminhos no manifest são relativos (`./`) por causa do subcaminho `/gestao/` do GitHub Pages.
+  No iPhone, o ícone fica guardado na instalação: depois de mudar o ícone é preciso remover
+  e voltar a adicionar ao ecrã principal.
 - Se receberes uma nova versão da app com outro nome de ficheiro (ex: vinda de uma conversa
   no Claude.ai), renomeia para `index.html`. Se vier num ficheiro único (CSS e JS inline),
   avisa-me antes de a aplicar, porque tem de ser separada outra vez em `style.css` e `app.js`.
