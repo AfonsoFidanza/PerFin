@@ -450,12 +450,18 @@ const ESSENTIAL_DEFAULT = new Set([
 const SPLIT_DEFAULT_CATEGORIES = new Set(['Água','Luz','Internet']);
 // Categories always treated as bills/fixed costs, never counted as personal/discretionary spend —
 // regardless of the "essencial" checkbox on the individual entry.
+const BILL_CATEGORIES = new Set([
+  'Renda','Habitação','Água','Luz','Internet','Telemóvel',
+  'Veterinário (Truta)','Creche (Truta)','Educação',
+  'Supermercado','Seguro Casa','Seguro Carro'
+]);
 // Categories counted as personal/discretionary spend (restaurantes, compras normais, lazer...).
 const PERSONAL_SPEND_CATEGORIES = new Set([
   'Restauração','Compras','Lazer','Vestuário','Extras (Truta)','Outro',
   'Alimentação','Transporte','Saúde','Ginásio','Sporting','Bosch','Subscrições'
 ]);
 function isPersonalSpendCategory(cat){ return PERSONAL_SPEND_CATEGORIES.has(cat) || state.customCategoryType[cat] === 'personal'; }
+const BANKS = ['ActiveBank','Revolut','Caixa Débito','Caixa Crédito','BPI'];
 
 const currency = new Intl.NumberFormat('pt-PT', { style:'currency', currency:'EUR' });
 const fmtMoney = (n) => currency.format(Number(n)||0);
@@ -463,8 +469,81 @@ const monthNamesShort = ['Jan','Fev','Mar','Abr','Mai','Jun','Jul','Ago','Set','
 
 function accKey(owner, type){ return owner+'_'+type; }
 
+/* ======================= PORTUGUESE HOLIDAYS (Lisboa) ======================= */
+function computeEaster(year){
+  const a = year % 19;
+  const b = Math.floor(year/100);
+  const c = year % 100;
+  const d = Math.floor(b/4);
+  const e = b % 4;
+  const f = Math.floor((b+8)/25);
+  const g = Math.floor((b-f+1)/3);
+  const h = (19*a+b-d-g+15) % 30;
+  const i = Math.floor(c/4);
+  const k = c % 4;
+  const l = (32+2*e+2*i-h-k) % 7;
+  const mm = Math.floor((a+11*h+22*l)/451);
+  const month = Math.floor((h+l-7*mm+114)/31);
+  const day = ((h+l-7*mm+114) % 31) + 1;
+  return { m: month, d: day };
+}
+function getPortugueseHolidays(year){
+  const holidays = [];
+  const push = (y,m,d)=> holidays.push(`${y}-${String(m).padStart(2,'0')}-${String(d).padStart(2,'0')}`);
+  push(year,1,1); // Ano Novo
+  const e = computeEaster(year);
+  const easterDate = new Date(year, e.m-1, e.d);
+  const goodFriday = new Date(easterDate); goodFriday.setDate(goodFriday.getDate()-2);
+  push(goodFriday.getFullYear(), goodFriday.getMonth()+1, goodFriday.getDate()); // Sexta-feira Santa
+  push(easterDate.getFullYear(), easterDate.getMonth()+1, easterDate.getDate()); // Páscoa
+  const corpus = new Date(easterDate); corpus.setDate(corpus.getDate()+60);
+  push(corpus.getFullYear(), corpus.getMonth()+1, corpus.getDate()); // Corpo de Deus
+  push(year,4,25);  // Dia da Liberdade
+  push(year,5,1);   // Dia do Trabalhador
+  push(year,6,10);  // Dia de Portugal
+  push(year,6,13);  // Santo António (feriado municipal de Lisboa)
+  push(year,8,15);  // Assunção de Nossa Senhora
+  push(year,10,5);  // Implantação da República
+  push(year,11,1);  // Todos os Santos
+  push(year,12,1);  // Restauração da Independência
+  push(year,12,8);  // Imaculada Conceição
+  push(year,12,25); // Natal
+  return holidays;
+}
+function countBusinessDays(year, month){
+  const holidays = new Set(getPortugueseHolidays(year));
+  const daysInMonth = new Date(year, month, 0).getDate();
+  let count = 0;
+  for(let d=1; d<=daysInMonth; d++){
+    const date = new Date(year, month-1, d);
+    const dow = date.getDay();
+    const iso = `${year}-${String(month).padStart(2,'0')}-${String(d).padStart(2,'0')}`;
+    if(dow !== 0 && dow !== 6 && !holidays.has(iso)) count++;
+  }
+  return count;
+}
 
 /* ======================= PROJECTION ASSUMPTIONS ======================= */
+const DEFAULT_CATEGORY_ESTIMATES = {
+  'Água': 20,
+  'Luz': 65,
+  'Internet': 35,
+  'Telemóvel': 15,
+  'Ginásio': 40,
+  'Creche (Truta)': 60,
+  'Seguro Casa': 25,
+  'Seguro Carro': 35
+};
+function computeAssumedMonthlyExpenses(){
+  const usedCategories = new Set();
+  state.entries.forEach(e=>{ if(e.type==='despesa') usedCategories.add(e.category); });
+  state.recurring.forEach(t=>{ if(t.kind==='despesa') usedCategories.add(t.category); });
+  const assumed = [];
+  Object.entries(DEFAULT_CATEGORY_ESTIMATES).forEach(([cat, amt])=>{
+    if(!usedCategories.has(cat)) assumed.push({ category:cat, amount:amt });
+  });
+  return assumed;
+}
 
 /* ======================= STATE ======================= */
 let state = defaultState();
@@ -495,6 +574,7 @@ function defaultState(){
     salaryChoice: { afonso:{}, leonor:{} },
     gainLossHistory: [],
     solar: { custoInstalacao: 0, dataInstalacao: '', registos: [], producao: {}, sistema: null },
+    leonorMensal: [],
     cgd: {
       items: [
         { id: 'cgd-renda', name: 'Renda / Prestação', amount: 1132.67 },
@@ -567,6 +647,7 @@ function loadFromParsed(parsed){
   merged.solar = Object.assign({ custoInstalacao: 0, dataInstalacao: '', registos: [] }, parsed.solar||{});
   merged.solar.registos = Array.isArray(merged.solar.registos) ? merged.solar.registos : [];
   if(!merged.solar.producao || typeof merged.solar.producao!=='object') merged.solar.producao = {};
+  if(!Array.isArray(merged.leonorMensal)) merged.leonorMensal = [];
   const defaultCgd = defaultState().cgd;
   merged.cgd = Object.assign({}, defaultCgd, parsed.cgd||{});
   merged.cgd.items = Array.isArray(merged.cgd.items) && merged.cgd.items.length ? merged.cgd.items : defaultCgd.items;
@@ -942,6 +1023,53 @@ function templateAmountForMonth(tpl, m, _depth){
   return Math.max(0, amt);
 }
 
+/* ======================= RECURRING GENERATION ======================= */
+function ensureRecurringGenerated(){
+  const nowKey = monthKey(new Date());
+  let changed = false;
+  state.recurring.forEach(tpl=>{
+    if(!tpl.active || !tpl.startMonth) return;
+    const months = enumerateMonths(tpl.startMonth, nowKey);
+    months.forEach(m=>{
+      const targetMonth = tpl.forNextMonth ? addMonths(m, 1) : m;
+      if(tpl.skippedMonths && tpl.skippedMonths.includes(targetMonth)) return;
+      const amt = templateAmountForMonth(tpl, m);
+      if(tpl.kind === 'transferencia'){
+        const exists = state.transfers.some(t => t.templateId===tpl.id && t.date.slice(0,7)===targetMonth);
+        if(!exists){
+          const newTransfer = { id: uid(), date: targetMonth+'-01', fromOwner: tpl.owner, fromType:'corrente', toOwner: tpl.owner, toType: tpl.paraTipo || 'poupanca', amount: amt, desc: tpl.name, templateId: tpl.id };
+          state.transfers.push(newTransfer);
+          changed = true;
+          if(targetMonth === nowKey) checkSavingsCongrats(newTransfer);
+        }
+      } else {
+        const existing = state.entries.find(e => e.templateId===tpl.id && e.date.slice(0,7)===targetMonth);
+        if(!existing){
+          const newEntry = { id: uid(), type: tpl.kind, date: targetMonth+'-01', owner: tpl.owner, category: tpl.category, amount: amt, desc: tpl.name, essential: !!tpl.essential, splitType: tpl.splitType, splitPercentAfonso: tpl.splitPercentAfonso, payer: tpl.payer, banco: tpl.banco, templateId: tpl.id, generated:true };
+          state.entries.push(newEntry);
+          changed = true;
+        } else if(targetMonth === nowKey && !existing.manuallyEdited){
+          // The current month is still "in progress" — keep it in sync with the live recurring
+          // settings (abate, split, essencial, banco...), so it never goes stale like past months.
+          // Skipped entirely if the person manually edited this specific entry — their edit wins.
+          const fieldsMatch = existing.amount === amt && existing.essential === !!tpl.essential
+            && existing.splitType === tpl.splitType && existing.splitPercentAfonso === tpl.splitPercentAfonso
+            && existing.payer === tpl.payer && existing.banco === tpl.banco;
+          if(!fieldsMatch){
+            existing.amount = amt;
+            existing.essential = !!tpl.essential;
+            existing.splitType = tpl.splitType;
+            existing.splitPercentAfonso = tpl.splitPercentAfonso;
+            existing.payer = tpl.payer;
+            existing.banco = tpl.banco;
+            changed = true;
+          }
+        }
+      }
+    });
+  });
+  if(changed) saveState();
+}
 
 /* ======================= CORE CALCULATIONS ======================= */
 let _cache = {};
@@ -1073,6 +1201,8 @@ function projectionStart(){
     const ps = (state.investmentProducts||[]).filter(p=>p.type !== 'Depósito a prazo' && p.owner === o);
     if(ps.length) b[accKey(o,'investimento')] = ps.reduce((t,p)=>t+(Number(p.currentValue)||0),0);
   });
+  // Conta à ordem e Poupança iguais ao Painel (inclui o dinheiro de cada um na Trade Republic e o registo mensal da Leonor).
+  { const lb = liveBalances(); OWNERS.forEach(o=>{ b[accKey(o,'corrente')] = lb[accKey(o,'corrente')]; b[accKey(o,'poupanca')] = lb[accKey(o,'poupanca')]; }); }
   return b;
 }
 function currentBalances(){ const tl = computeBalancesTimeline(); return tl[tl.length-1]; }
@@ -1463,6 +1593,65 @@ function zoomRange(vals){
   for(let e=e0;e<e0+6;e++) for(const m of [1,2,2.5,5]){ const stp=m*Math.pow(10,e); const lo=Math.floor((mn-sp*0.2)/stp)*stp; if(lo<0) continue; const hi=lo+4*stp; if(hi>=mx+sp*0.08) return [lo,hi]; }
   return null;
 }
+function chartGrid(min,max,padL,width,padR,padT,height,padB,fs){
+  if(window.innerWidth>=900) return `<text x="4" y="${padT+6}" font-size="${fs}" fill="var(--text-dim)" font-family="var(--font-mono)">${fmtMoney(max)}</text><text x="4" y="${height-padB}" font-size="${fs}" fill="var(--text-dim)" font-family="var(--font-mono)">${fmtMoney(min)}</text>`;
+  const sh=v=>{ const a=Math.abs(v), t=a>=1e6?(a/1e6).toFixed(1).replace('.',',')+'M':a>=1000?(a/1000).toFixed(a>=10000?0:1).replace('.',',')+'k':String(Math.round(a)); return (v<0?'−':'')+t; };
+  let g=''; for(let k=0;k<=4;k++){ const v=min+(max-min)*k/4, y=padT+(height-padT-padB)*(1-k/4);
+    g+=`<line x1="${padL}" y1="${y.toFixed(1)}" x2="${width-padR}" y2="${y.toFixed(1)}" stroke="var(--border)" stroke-opacity=".7" stroke-width="1"/><text x="${padL-10}" y="${(y+fs*0.35).toFixed(1)}" font-size="${fs}" fill="var(--text-dim)" font-family="var(--font-mono)" text-anchor="end">${sh(v)}</text>`; }
+  return g;
+}
+function chartH(h){ return window.innerWidth<900?Math.round(h*1.15):h; }
+function chartW(){ return window.innerWidth<900?Math.max(280,window.innerWidth-64):1000; }
+function chartMetrics(){
+  const mobile = window.innerWidth < 900;
+  return { mobile, fs: mobile ? 11 : 10 };
+}
+function buildLineChart(points, opts){
+  opts = opts || {};
+  const { mobile, fs } = chartMetrics();
+  const width = chartW(), height = chartH(opts.height || 220);
+  const padL = opts.sparkline ? 4 : (mobile ? 46 : 54), padR = opts.sparkline ? 4 : 18, padT = opts.sparkline ? 4 : (mobile ? 14 : 18), padB = opts.sparkline ? 4 : (mobile ? 26 : 28);
+  if(points.length === 0) return '<p class="empty">Ainda não há dados suficientes.</p>';
+  const values = points.map(p=>p.value);
+  let min = Math.min(0, ...values);
+  let max = Math.max(...values);
+  { const z = opts.sparkline ? null : zoomRange(values); if(z){ min = z[0]; max = z[1]; } }
+  if(min === max) max = min + 1;
+  const range = max - min;
+  const stepX = points.length > 1 ? (width - padL - padR) / (points.length - 1) : 0;
+  const xy = points.map((p,i)=>{
+    const x = padL + i*stepX;
+    const y = padT + (height-padT-padB) * (1 - (p.value - min)/range);
+    return [x,y];
+  });
+  const path = xy.map((p,i)=> (i===0?'M':'L') + p[0].toFixed(1) + ',' + p[1].toFixed(1)).join(' ');
+  const zeroY = padT + (height-padT-padB) * (1 - (0 - min)/range);
+  const areaPath = path + ' L' + xy[xy.length-1][0].toFixed(1) + ',' + zeroY.toFixed(1) + ' L' + xy[0][0].toFixed(1) + ',' + zeroY.toFixed(1) + ' Z';
+  const color = opts.color || 'var(--savings)';
+  // Modo sparkline: só a linha e a área, sem eixo zero, sem texto de min/max, sem rótulos —
+  // usado no topo do Painel, onde o valor exato já está escrito por cima em texto grande.
+  if(opts.sparkline){
+    return `<svg class="chart-svg" viewBox="0 0 ${width} ${height}" preserveAspectRatio="none" style="height:${height}px;">
+      <path d="${areaPath}" fill="${color}" opacity="0.12" stroke="none"/>
+      <path d="${path}" fill="none" stroke="${color}" stroke-width="3"/>
+    </svg>`;
+  }
+  const labelEvery = Math.max(1, Math.ceil(points.length/8));
+  let labels = '';
+  points.forEach((p,i)=>{
+    if(i % labelEvery === 0 || i === points.length-1){
+      labels += `<text x="${xy[i][0].toFixed(1)}" y="${height-8}" font-size="${fs}" fill="var(--text-dim)" font-family="var(--font-mono)" text-anchor="middle">${p.label}</text>`;
+    }
+  });
+  return `<svg class="chart-svg" viewBox="0 0 ${width} ${height}" preserveAspectRatio="none" style="height:${height}px;">
+    <line x1="${padL}" y1="${zeroY.toFixed(1)}" x2="${width-padR}" y2="${zeroY.toFixed(1)}" stroke="var(--border)" stroke-width="1" stroke-dasharray="4 4"/>
+    <path d="${areaPath}" fill="${color}" opacity="0.12" stroke="none"/>
+    <path d="${path}" fill="none" stroke="${color}" stroke-width="2"/>
+    ${xy.map(q=>`<circle cx="${q[0].toFixed(1)}" cy="${q[1].toFixed(1)}" r="3.2" fill="${color}"/>`).join('')}
+    ${chartGrid(min,max,padL,width,padR,padT,height,padB,fs)}
+    ${labels}
+  </svg>`;
+}
 // Barra de composição das contas (Conta à ordem / Poupança / Investimentos), com os valores
 // reais como legenda por baixo — nunca inventa nem arredonda de forma enganosa, só troca a
 // lista de texto por uma barra visual. Segmentos negativos não têm largura (não faz sentido
@@ -1478,6 +1667,140 @@ function buildCompositionLegend(segments, extras){
   const tot = segments.reduce((a,x)=>a+Math.max(0,x.value),0) || 1;
   const ex = (extras||[]).filter(x=>x.value>0.004).map(x=>`<span class="cr-chip cr-excl" title="Não está somado ao total"><span class="cr-top"><i style="background:${x.color};"></i><span class="cr-name">${x.label}</span></span><b class="money-blur">${fmtMoney(x.value)}</b></span>`).join('');
   return segments.map(x => `<span class="cr-chip${(x.sv||x.iv)?' sv-chip':''}"${x.sv?` data-sv-owner="${x.sv}" title="Ver contas"`:''}${x.iv?` data-iv-owner="${x.iv}" title="Ver investimentos"`:''}><span class="cr-top"><i style="background:${x.color};"></i><span class="cr-name">${x.label}</span><em class="cr-pct">${Math.round(Math.max(0,x.value)/tot*100)}%</em></span><b class="money-blur">${fmtMoney(x.value)}</b></span>`).join('') + ex;
+}
+function buildDateAlignedLineChart(series, opts){
+  opts = opts || {};
+  const { mobile, fs } = chartMetrics();
+  const width = chartW(), height = chartH(opts.height || 260);
+  const padL = mobile ? 46 : 62, padR = 18, padT = mobile ? 14 : 18, padB = mobile ? 26 : 28;
+  const allDates = [...new Set(series.flatMap(s=>s.points.map(p=>p.date)))].sort();
+  const allVals = series.flatMap(s=>s.points.map(p=>p.value));
+  if(allDates.length === 0 || allVals.length === 0) return '<p class="empty">Ainda não há dados suficientes.</p>';
+  let min = Math.min(0, ...allVals, opts.refLine != null ? opts.refLine : 0);
+  let max = Math.max(...allVals, 1, opts.refLine != null ? opts.refLine : 0);
+  { const z = zoomRange(opts.refLine != null ? allVals.concat([opts.refLine]) : allVals); if(z){ min = z[0]; max = z[1]; } }
+  if(min === max) max = min+1;
+  const range = max - min;
+  const dMin = allDates[0], dMax = allDates[allDates.length-1];
+  const dMinTime = new Date(dMin).getTime(), dMaxTime = new Date(dMax).getTime();
+  const dRange = Math.max(1, dMaxTime - dMinTime);
+  const xForDate = (d) => padL + (width-padL-padR) * ((new Date(d).getTime() - dMinTime)/dRange);
+  let paths = '', dots = '';
+  series.forEach(s=>{
+    const sorted = s.points.slice().sort((a,b)=>a.date.localeCompare(b.date));
+    const xy = sorted.map(p=>{
+      const x = xForDate(p.date);
+      const y = padT + (height-padT-padB) * (1 - (p.value-min)/range);
+      return [x,y];
+    });
+    const d = xy.map((p,i)=> (i===0?'M':'L') + p[0].toFixed(1) + ',' + p[1].toFixed(1)).join(' ');
+    paths += `<path d="${d}" fill="none" stroke="${s.color}" stroke-width="${s.strokeWidth||2.2}"${s.dashed ? ' stroke-dasharray="6 4"' : ''}/>`;
+    if(!s.noDots){
+      xy.forEach(p=>{ dots += `<circle cx="${p[0].toFixed(1)}" cy="${p[1].toFixed(1)}" r="3" fill="${s.color}"/>`; });
+    }
+  });
+  const labelCount = Math.min(6, allDates.length);
+  let labelEls = '';
+  for(let i=0;i<labelCount;i++){
+    const idx = Math.round(i*(allDates.length-1)/Math.max(1,labelCount-1));
+    const d = allDates[idx];
+    const x = xForDate(d);
+    labelEls += `<text x="${x.toFixed(1)}" y="${height-8}" font-size="${fs}" fill="var(--text-dim)" font-family="var(--font-mono)" text-anchor="middle">${formatDatePT(d)}</text>`;
+  }
+  const zeroY = padT + (height-padT-padB) * (1 - (0-min)/range);
+  let refLineEl = '';
+  if(opts.refLine != null){
+    const refY = padT + (height-padT-padB) * (1 - (opts.refLine-min)/range);
+    refLineEl = `<line x1="${padL}" y1="${refY.toFixed(1)}" x2="${width-padR}" y2="${refY.toFixed(1)}" stroke="var(--expense)" stroke-width="1.4" stroke-dasharray="6 3"/>
+    <text x="${width-padR}" y="${(refY-5).toFixed(1)}" font-size="${fs}" fill="var(--expense)" font-family="var(--font-mono)" text-anchor="end">${opts.refLineLabel || fmtMoney(opts.refLine)}</text>`;
+  }
+  // Marcadores extra (ex: "aqui ultrapassaste o fundo de emergência") — um círculo maior com
+  // anel à volta, mais um rótulo por cima, na cor da série a que pertencem.
+  let markerEls = '';
+  (opts.markers||[]).forEach((mk,mi)=>{
+    const x = xForDate(mk.date);
+    const y = padT + (height-padT-padB) * (1 - (mk.value-min)/range);
+    const labelY = y - 12 - (mi * 16);
+    markerEls += `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="7" fill="none" stroke="${mk.color}" stroke-width="2"/>
+    <circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="3" fill="${mk.color}"/>
+    <text x="${x.toFixed(1)}" y="${labelY.toFixed(1)}" font-size="${fs}" fill="${mk.color}" font-family="var(--font-mono)" text-anchor="middle" font-weight="bold">${mk.label||''}</text>`;
+  });
+  if(opts.cursor) window.__chartGeom = { width, height, padL, padR, padT, padB, dMinTime, dRange };
+  return `<svg class="chart-svg" viewBox="0 0 ${width} ${height}" preserveAspectRatio="none" style="height:${height}px;">
+    <line x1="${padL}" y1="${zeroY.toFixed(1)}" x2="${width-padR}" y2="${zeroY.toFixed(1)}" stroke="var(--border)" stroke-width="1" stroke-dasharray="4 4"/>
+    ${chartGrid(min,max,padL,width,padR,padT,height,padB,fs)}
+    ${paths}
+    ${refLineEl}
+    ${dots}
+    ${markerEls}
+    ${labelEls}
+    ${opts.cursor ? '<g id="tm-cursor"></g>' : ''}
+  </svg>`;
+}
+function buildMultiLineChart(series, opts){
+  opts = opts || {};
+  const { mobile, fs } = chartMetrics();
+  const width = chartW(), height = chartH(opts.height || 260);
+  const padL = mobile ? 46 : 62, padR = 18, padT = mobile ? 14 : 18, padB = mobile ? 26 : 28;
+  const labels = series[0] ? series[0].points.map(p=>p.label) : [];
+  const allVals = series.flatMap(s=>s.points.map(p=>p.value));
+  if(allVals.length === 0) return '<p class="empty">Ainda não há dados suficientes.</p>';
+  let min = Math.min(0, ...allVals, opts.refLine != null ? opts.refLine : 0);
+  let max = Math.max(...allVals, 1, opts.refLine != null ? opts.refLine : 0);
+  { const z = zoomRange(opts.refLine != null ? allVals.concat([opts.refLine]) : allVals); if(z){ min = z[0]; max = z[1]; } }
+  if(min === max) max = min+1;
+  const range = max - min;
+  const n = labels.length;
+  const stepX = n>1 ? (width-padL-padR)/(n-1) : 0;
+  let paths = '', valueDots = '', valueLabels = '';
+  series.forEach(s=>{
+    const xy = s.points.map((p,i)=>{
+      const x = padL + i*stepX;
+      const y = padT + (height-padT-padB) * (1 - (p.value-min)/range);
+      return [x,y];
+    });
+    const d = xy.map((p,i)=> (i===0?'M':'L') + p[0].toFixed(1) + ',' + p[1].toFixed(1)).join(' ');
+    paths += `<path d="${d}" fill="none" stroke="${s.color}" stroke-width="2.2"${s.dashed ? ' stroke-dasharray="6 4"' : ''}/>`;
+    if(!opts.showValues) xy.forEach(q=>{ paths += `<circle cx="${q[0].toFixed(1)}" cy="${q[1].toFixed(1)}" r="3.2" fill="${s.color}"/>`; });
+    if(opts.showValues){
+      xy.forEach((p,i)=>{
+        const val = s.points[i].value;
+        if(!val) return; // sem marcar os meses a 0€, só sobrecarregava o gráfico sem dizer nada
+        valueDots += `<circle cx="${p[0].toFixed(1)}" cy="${p[1].toFixed(1)}" r="3" fill="${s.color}"/>`;
+        const labelText = fmtMoney(val);
+        const labelY = p[1]-9;
+        const boxW = labelText.length * fs * 0.62;
+        // Caixa de fundo (cor do cartão) por trás do texto — garante que o valor nunca fica em
+        // cima da linha, mesmo quando o ponto está perto do topo/fundo do gráfico.
+        valueLabels += `<rect x="${(p[0]-boxW/2).toFixed(1)}" y="${(labelY-fs).toFixed(1)}" width="${boxW.toFixed(1)}" height="${(fs*1.3).toFixed(1)}" fill="var(--surface)" rx="3"/>
+        <text x="${p[0].toFixed(1)}" y="${labelY.toFixed(1)}" font-size="${fs}" fill="${s.color}" font-family="var(--font-mono)" text-anchor="middle">${labelText}</text>`;
+      });
+    }
+  });
+  const labelEvery = opts.labelEvery || Math.max(1, Math.ceil(n/8));
+  let labelEls = '';
+  labels.forEach((l,i)=>{
+    if(i % labelEvery === 0 || i===n-1){
+      const x = padL + i*stepX;
+      labelEls += `<text x="${x.toFixed(1)}" y="${height-8}" font-size="${fs}" fill="var(--text-dim)" font-family="var(--font-mono)" text-anchor="middle">${l}</text>`;
+    }
+  });
+  const zeroY = padT + (height-padT-padB) * (1 - (0-min)/range);
+  let refLineEl = '';
+  if(opts.refLine != null){
+    const refY = padT + (height-padT-padB) * (1 - (opts.refLine-min)/range);
+    refLineEl = `<line x1="${padL}" y1="${refY.toFixed(1)}" x2="${width-padR}" y2="${refY.toFixed(1)}" stroke="var(--expense)" stroke-width="1.4" stroke-dasharray="6 3"/>
+    <text x="${width-padR}" y="${(refY-5).toFixed(1)}" font-size="${fs}" fill="var(--expense)" font-family="var(--font-mono)" text-anchor="end">${opts.refLineLabel || fmtMoney(opts.refLine)}</text>`;
+  }
+  return `<svg class="chart-svg" viewBox="0 0 ${width} ${height}" preserveAspectRatio="none" style="height:${height}px;">
+    <line x1="${padL}" y1="${zeroY.toFixed(1)}" x2="${width-padR}" y2="${zeroY.toFixed(1)}" stroke="var(--border)" stroke-width="1" stroke-dasharray="4 4"/>
+    ${chartGrid(min,max,padL,width,padR,padT,height,padB,fs)}
+    ${paths}
+    ${refLineEl}
+    ${valueDots}
+    ${valueLabels}
+    ${labelEls}
+  </svg>`;
 }
 
 /* ======================= BANK WARNINGS ======================= */
@@ -1585,6 +1908,11 @@ document.getElementById('trip-add').addEventListener('click', ()=>{
 let transDonutGroup = null;
 let transDonutCat = null;
 let transDonutPage = 0;
+function shadeColor(hex, t){ // mistura com branco (t de 0 a 1)
+  const h = hex.replace('#',''); const n = parseInt(h.length===3 ? h.split('').map(c=>c+c).join('') : h, 16);
+  const mix = c => Math.round(c + (255-c)*t);
+  return '#' + [(n>>16)&255, (n>>8)&255, n&255].map(mix).map(v=>v.toString(16).padStart(2,'0')).join('');
+}
 const TOTAL_MODE = 'header';
 function renderTransCategoryDonut(){
   const box = document.getElementById('trans-category-donut'); if(!box) return;
@@ -1929,6 +2257,7 @@ function renderCategoryBreakdown(containerId, byCategory){
 }
 function liveBalances(){
   const b = Object.assign({}, currentBalances());
+  { const sn=leoSnap(); if(sn) b[accKey('leonor','corrente')] = Number(sn.corrente)||0; }
   OWNERS.forEach(o=>{ b[accKey(o,'poupanca')] = savingsBreakdown(o).total;
     const ps=(state.investmentProducts||[]).filter(p=>p.owner===o && p.type!=='Depósito a prazo' && p.type!=='Certificados de Aforro');
     if(ps.length) b[accKey(o,'investimento')] = ps.reduce((t,p)=>t+(Number(p.currentValue)||0),0);
@@ -1958,6 +2287,7 @@ function renderDashboard(){
   document.getElementById('leonor-hero-composition').innerHTML = buildCompositionBar(leonorAccounts);
 
   document.getElementById('hero-conjunto-total').textContent = fmtMoney(householdTotal(bal));
+  document.getElementById('hero-conjunto-total').style.cursor = 'pointer'; document.getElementById('hero-conjunto-total').title = 'Ver quanto cada um tem';
   const conjuntoAccounts = [
     { label:'Contas à ordem', value: bal.afonso_corrente + bal.leonor_corrente, color:'#e34948' },
     { label:'Poupado (ambos)', value: bal.afonso_poupanca + bal.leonor_poupanca, color:'#eda100' },
@@ -3380,12 +3710,18 @@ function toggleFuturaSplitWrap(){
 // Barra temporal de cada despesa: o que tens (excedente de poupança acima do fundo de emergência de
 // 12 meses, a crescer ao ritmo atual, + o investimento alocado com juros) contra o custo.
 function futAllocs(f){ return f.allocs || (f.alloc ? [f.alloc] : []); }
+function futAllocSum(f){ return futAllocs(f).reduce((t,a)=>t+(Number(a.amount)||0),0); }
 // Fundo de emergência (12 meses) com a Renda atual e com a Renda simulada a 732,67 €.
 function fundTargetsBoth(){
   const f = computeHouseholdEmergencyFund(); let alt = null;
   const tpl = state.recurring.find(t => t.category === 'Renda' && t.kind === 'despesa');
   if(tpl){ const o = tpl.amount; tpl.amount = 732.67; try{ alt = computeHouseholdEmergencyFund().target12; } finally { tpl.amount = o; } }
   return { cur: f.target12, alt };
+}
+function futureTimelineCtx(nowK){
+  const fund = computeHouseholdEmergencyFund(), rate = computeFutureFeasibilityTimeline().monthlyRate || 0;
+  const allocAll = state.future.reduce((t,f)=>t+futAllocSum(f),0);
+  return { target:fund.target12||0, base:(fund.totalSavings||0), rate };
 }
 function ownerMonthlyBase(o){
   return computeMonthlySavingsContribution(o,'poupanca',false) + computeMonthlySavingsContribution(o,'investimento',false);
@@ -3638,8 +3974,12 @@ function savingsBreakdown(owner){
   const bal = currentBalances(), total = Number(bal[accKey(owner,'poupanca')])||0;
   const gr = (state.settings.returnRates||{}).poupanca||0;
   const rows = [];
+  const given = p => (p.reforcos||[]).filter(r=>r.por && r.por!==p.owner).reduce((a,r)=>a+(Number(r.amount)||0),0);
   (state.investmentProducts||[]).filter(p=>p.owner===owner && p.inSavings && p.type==='Depósito a prazo').forEach(p=>
-    rows.push({ id:'p:'+p.id, name:p.name, bank:p.bank, amount:Number(p.currentValue)||0, rate:Number(ivRateAt(p,todayISO()))||0, kind:'prod' }));
+    rows.push({ id:'p:'+p.id, name:p.name, bank:p.bank, amount:(Number(p.currentValue)||0)-given(p), rate:Number(ivRateAt(p,todayISO()))||0, kind:'prod' }));
+  (state.investmentProducts||[]).filter(p=>p.owner!==owner && p.inSavings && p.type==='Depósito a prazo').forEach(p=>{
+    const sh=(p.reforcos||[]).filter(r=>r.por===owner).reduce((a,r)=>a+(Number(r.amount)||0),0);
+    if(sh>0.004) rows.push({ id:'ps:'+p.id, name:p.name+' (dinheiro teu)', bank:p.bank, amount:sh, rate:Number(ivRateAt(p,todayISO()))||0, kind:'prod' }); });
   (state.savingsSubs||[]).filter(x=>x.owner===owner).forEach(x=>
     rows.push({ id:x.id, name:x.name, bank:x.bank, amount:Number(x.amount)||0, rate:Number(x.rate)||0, kind:'sub' }));
   (state.transfers||[]).forEach(t=>{
@@ -3650,6 +3990,12 @@ function savingsBreakdown(owner){
       if(t.toSub===r.id && t.toOwner===owner && t.toType==='poupanca') r.amount += Number(t.amount)||0;
     });
   });
+  if(owner==='leonor' && leoSnap()){
+    const own=Number(leoSnap().poupanca)||0, shr=rows.filter(r=>r.id.startsWith('ps:')).reduce((a,r)=>a+r.amount,0);
+    const rr=rows.filter(r=>r.id.startsWith('ps:'));
+    if(own>0.004 || !rr.length) rr.push({ id:'rest', name:'Restante', amount:own, rate:gr, kind:'rest' });
+    return { rows: rr, total: own+shr };
+  }
   const used = rows.reduce((a,r)=>a+r.amount,0);
   const rest = Math.max(0, total - used);
   if(rest > 0.004 || !rows.length) rows.push({ id:'rest', name:'Restante', amount:rest, rate:gr, kind:'rest' });
@@ -4164,8 +4510,12 @@ function renderProjecoes(){
             const mLbl = i => i===0 ? 'já atingido' : monthLabel(rowAt(i).month);
             const target = emergencyFund.target12 || 0;
             const yMax = Math.max(...vals, target) * 1.08 || 1;
+            const afLine = afVals.map((v,m)=> (m?'L':'M') + (m/maxM*1000).toFixed(1) + ',' + (240 - v/yMax*240).toFixed(1)).join(' ');
             const X = m => (m/maxM*1000), Y = v => 240 - (v/yMax*240);
             const line = vals.map((v,m)=> (m?'L':'M') + X(m).toFixed(1) + ',' + Y(v).toFixed(1)).join(' ');
+            const nowK2 = monthKey(new Date());
+            const yearsLbl = [0,1,2,5,10].filter(y=>y*12<=maxM).map(y=>`<span style="white-space:nowrap; position:absolute; left:${(y*12/maxM*100).toFixed(2)}%; transform:translateX(${y===0?'0':(y*12>=maxM?'-100%':'-50%')});">${y===0?'Hoje':y+(y===1?' ano':' anos')}</span>`).join('');
+            const yTicks = [0,.5,1].map(f=>`<div style="position:absolute; left:0; right:0; top:${(100-f*100/1.08*1).toFixed(2)}%; border-top:1px dashed rgba(128,128,128,.25);"></div><span style="position:absolute; left:0; top:${(100-f*100/1.08).toFixed(2)}%; transform:translateY(-110%); font-size:11px; color:var(--text-dim);" class="money-blur">${fmtMoney(f*yMax/1.08)}</span>`).join('');
             const {W,H,pL,pR,pT,pB,fs:fsz}=hcDims(c2), yM2=Math.max(...vals, target, ...afVals)*1.06||1;
             const X2=m=>pL+(W-pL-pR)*m/maxM, Y2=v=>pT+(H-pT-pB)*(1-v/yM2);
             const pth=arr=>arr.map((v,m)=>(m?'L':'M')+X2(m).toFixed(1)+' '+Y2(v).toFixed(1)).join(' ');
@@ -4260,6 +4610,10 @@ function renderProjecoes(){
   // passado, mostrando se estás a poupar mais ou menos do que estava previsto. A partir de hoje,
   // uma extensão tracejada da linha verde mostra a estimativa "ao teu ritmo real" (só a fatia do
   // Afonso ajustada; a da Leonor mantém-se projetada).
+  const estimatedFutureSeries = avgPct != null
+    ? [{ date: realTimeline[realTimeline.length-1].month+'-01', value: householdRealTotal(realTimeline[realTimeline.length-1]) },
+       ...res10.map(r => ({ date: r.month+'-01', value: estimateFromProjected(r) }))]
+    : [];
   { const mset=new Set(); projectedFull.forEach(r=>mset.add(r.month)); realTimeline.forEach(r=>mset.add(r.month));
     const months=[...mset].sort(), idxM={}; months.forEach((m,i)=>idxM[m]=i);
     const arr=(rows,fn)=>{ const a=Array(months.length).fill(null); rows.forEach(r=>{ a[idxM[r.month]]=fn(r); }); return a; };
@@ -4981,23 +5335,28 @@ function caList(p){
 function dpList(p){
   const hs=(p.reforcos||[]).slice().sort((a,b)=>a.date<b.date?1:-1), D=d=>new Date(d+'T00:00:00').getTime(), td=todayISO();
   const rows=hs.map(r=>{ const days=Math.max(0,(D(td)-D(r.date))/86400000), v=(Number(r.amount)||0)*Math.pow(1+(Number(r.rate)||0)/100,days/365);
-    return `<div class="iv-hrow"><div class="iv-hn"><b>Reforço de ${formatDatePT(r.date)}</b><span>${fmtMoney(r.amount)} · taxa ${r.rate}%</span></div><div class="iv-hv"><b>${fmtMoney(v)}</b><span style="color:#1f8a5c">+${fmtMoney(v-(Number(r.amount)||0))}</span></div><button class="icon-btn" data-rdel="${r.id}" title="Remover">✕</button></div>`; }).join('');
+    const oth=otherOwnerOf(p.owner), mine=r.por&&r.por!==p.owner;
+    return `<div class="iv-hrow"><div class="iv-hn"><b>Reforço de ${formatDatePT(r.date)}</b><span>${fmtMoney(r.amount)} · taxa ${r.rate}%${mine?' · dinheiro '+(oth==='leonor'?'da ':'do ')+OWNER_LABEL[oth]:''}</span></div><div class="iv-hv"><b>${fmtMoney(v)}</b><span style="color:#1f8a5c">+${fmtMoney(v-(Number(r.amount)||0))}</span></div><button class="icon-btn" data-redit="${r.id}" title="Editar">✎</button><button class="icon-btn" data-rdel="${r.id}" title="Remover">✕</button></div>`; }).join('');
   return `<div class="iv-hl"><div class="iv-hh"><span>Reforços${hs.length?' · '+hs.length:''}</span><button type="button" class="btn secondary" data-hadd="${p.id}">Reforço</button></div>${rows}</div><div class="iv-hpop" data-hpop="${p.id}" style="display:none;"></div>`;
 }
-function dpForm(container,pid){
+function dpForm(container,pid,rid){
   const p=state.investmentProducts.find(x=>x.id===pid), pop=container.querySelector(`[data-hpop="${pid}"]`); if(!p||!pop) return;
-  if(pop.style.display!=='none' && pop.innerHTML){ pop.style.display='none'; pop.innerHTML=''; return; }
+  const ed=rid?(p.reforcos||[]).find(x=>x.id===rid):null;
+  if(!ed && pop.style.display!=='none' && pop.innerHTML){ pop.style.display='none'; pop.innerHTML=''; return; }
   const f=(lbl,inner)=>`<label class="sim-f"><span>${lbl}</span><span class="set-pill">${inner}</span></label>`;
   const g=k=>{ const e=pop.querySelector(`[data-hf="${k}"]`); return e?e.value:''; };
   pop.style.display='';
-  pop.innerHTML=`<div class="sim-fields" style="margin:0;">${f('Quanto reforçaste?','<input type="number" min="0" step="any" data-hf="amt" placeholder="0,00"><b>€</b>')}${f('Quando?',`<input type="date" data-hf="date" value="${todayISO()}" max="${todayISO()}">`)}${f('Taxa anual',`<input type="number" min="0" step="any" data-hf="rate" value="${ivRateAt(p,todayISO())}"><b>%</b>`)}${ivSrcSelect(p)}
-    <button type="button" class="btn" data-hsave>Adicionar</button><button type="button" class="btn secondary" data-hcancel>Cancelar</button></div>`;
+  pop.innerHTML=`<div class="sim-fields" style="margin:0;">${f('Quanto reforçaste?',`<input type="number" min="0" step="any" data-hf="amt" placeholder="0,00" value="${ed?ed.amount:''}"><b>€</b>`)}${f('Quando?',`<input type="date" data-hf="date" value="${ed?ed.date:todayISO()}" max="${todayISO()}">`)}${f('Taxa anual',`<input type="number" min="0" step="any" data-hf="rate" value="${ed?ed.rate:ivRateAt(p,todayISO())}"><b>%</b>`)}${ed?'':ivSrcSelect(p)}${f('Dinheiro de',`<select data-hf="por"><option value="">${OWNER_LABEL[p.owner]}</option><option value="${otherOwnerOf(p.owner)}"${ed&&ed.por&&ed.por!==p.owner?' selected':''}>${OWNER_LABEL[otherOwnerOf(p.owner)]}</option></select>`)}
+    <button type="button" class="btn" data-hsave>${ed?'Guardar':'Adicionar'}</button><button type="button" class="btn secondary" data-hcancel>Cancelar</button></div>`;
   pop.querySelector('[data-hcancel]').onclick=()=>{ pop.style.display='none'; pop.innerHTML=''; };
   pop.querySelector('[data-hsave]').onclick=()=>{
     const amt=Math.max(0,parseFloat(g('amt'))||0), date=g('date')||todayISO(), rate=parseFloat(g('rate'));
     if(!amt||isNaN(rate)){ showToast('Indica quanto e a taxa.'); return; }
+    if(ed){ const old=Number(ed.amount)||0; ed.amount=amt; ed.date=date; ed.rate=rate; ed.por=g('por')||undefined;
+      if(ed.trId){ const t=state.transfers.find(x=>x.id===ed.trId); if(t){ t.amount=amt; t.date=date; } }
+      p.currentValue=Math.max(0,(Number(p.currentValue)||0)+amt-old); p.valueLog.push({date:todayISO(),value:p.currentValue}); ivSave('Reforço atualizado.'); return; }
     const sel=pop.querySelector('[data-src]'), trId=ivSrcTransfer(p,sel?sel.value:'novo',amt,date,null);
-    p.reforcos.push({id:uid(),date,amount:amt,rate,trId:trId||undefined}); p.currentValue=(Number(p.currentValue)||0)+amt; p.valueLog.push({date:todayISO(),value:p.currentValue}); ivSave('Reforço registado.');
+    p.reforcos.push({id:uid(),date,amount:amt,rate,trId:trId||undefined,por:g('por')||undefined}); p.currentValue=(Number(p.currentValue)||0)+amt; p.valueLog.push({date:todayISO(),value:p.currentValue}); ivSave('Reforço registado.');
   };
 }
 function ivEntries(p){
@@ -5058,6 +5417,7 @@ function renderInvestProdutosChart(){
     series.push({name:'Total',tipName:'Total (real)',color:'#1f8a5c',values:totR,area:true,dots:true});
     series.push({name:'Total estimado',tipName:'Total (estimativa)',color:'#1f8a5c',values:totE,dash:true,skipIf:0});
     if(multi) products.forEach((p,i)=>{ const c=colors[i%colors.length], k=series.length; series.push({name:escapeHtml(p.name),tipName:escapeHtml(p.name),color:c,values:cut(S[i].real),dots:true,width:2}); series.push({name:escapeHtml(p.name)+' (estim.)',tipName:escapeHtml(p.name)+' (estim.)',color:c,values:cut(S[i].est),dash:true,skipIf:k}); });
+    const put=products.reduce((s,p)=>s+(Number(p.initialValue)||0)+p.contribs.reduce((a,c)=>a+(Number(c.amount)||0),0),0);
     tipExtra=i=>{ if(i>T.curIdx) return ''; const tv=totR[i]; return tv!=null?'':''; };
   } else {
     const totR=sum(S.map(x=>cut(x.inv))), totE=sum(S.map(x=>cut(x.estInv)));
@@ -5177,6 +5537,7 @@ function renderInvGroup(container, products, isDPg){
   container.querySelectorAll('[data-hadd]').forEach(b=>b.addEventListener('click',()=>ivHForm(container,b.dataset.hadd,null)));
   container.querySelectorAll('[data-hedit]').forEach(b=>b.addEventListener('click',()=>ivHForm(container,b.closest('.iv-card').querySelector('[data-hadd]').dataset.hadd,b.dataset.hedit)));
   container.querySelectorAll('[data-hdel]').forEach(b=>b.addEventListener('click',()=>{ const p=state.investmentProducts.find(x=>x.id===b.closest('.iv-card').querySelector('[data-hadd]').dataset.hadd); p.holdings=p.holdings.filter(h=>h.id!==b.dataset.hdel); if(p.holdings.length){ p.currentValue=ivHSum(p); p.valueLog.push({date:todayISO(),value:p.currentValue}); } ivSave('Subdivisão removida.'); }));
+  container.querySelectorAll('[data-redit]').forEach(b=>b.addEventListener('click',()=>{ const pid=b.closest('.iv-card').querySelector('[data-hadd]').dataset.hadd; dpForm(container,pid,b.dataset.redit); }));
   container.querySelectorAll('[data-rdel]').forEach(b=>b.addEventListener('click',()=>{ const p=state.investmentProducts.find(x=>x.id===b.closest('.iv-card').querySelector('[data-hadd]').dataset.hadd); const r=p.reforcos.find(x=>x.id===b.dataset.rdel); if(r){ if(r.trId) state.transfers=state.transfers.filter(x=>x.id!==r.trId); p.currentValue=Math.max(0,(Number(p.currentValue)||0)-(Number(r.amount)||0)); p.reforcos=p.reforcos.filter(x=>x!==r); p.valueLog.push({date:todayISO(),value:p.currentValue}); } ivSave('Reforço removido.'); }));
   container.querySelectorAll('[data-edit-invest]').forEach(b=>b.addEventListener('click',()=>ivStartEdit(b.dataset.editInvest)));
   container.querySelectorAll('[data-ivreg]').forEach(b=>b.addEventListener('click',()=>ivPop(container,b.dataset.ivreg,'reg')));
@@ -5267,6 +5628,7 @@ function computeCurrentMortgageDebt(){
   const nowKey = monthKey(new Date());
   if(m.dataInicio >= nowKey) return principalInicial; // ainda não começaste a pagar
 
+  const monthlyExtraBase = computeMortgageMonthlyExtra();
   const monthlyPoupanca = computeMortgageMonthlyPoupanca();
   const annualBonus = monthlyPoupanca * 12 * ((Number(m.pctAnnualBonus)||0)/100);
 
@@ -5785,7 +6147,7 @@ function renderCredito(){
     tableContainer.innerHTML = '<div class="empty">Sem dados suficientes para mostrar o detalhe anual.</div>';
   }
   try{ const cb=document.getElementById('cred-lump'); cb.checked=!!state.mortgage.lumpAtPenaltyEnd;
-    const pe=/^\d{4}-\d{2}$/.test(state.mortgage.dataInicio||'')?addMonths(state.mortgage.dataInicio,24):null;
+    const pe=/^\d{4}-\d{2}$/.test(state.mortgage.dataInicio||'')?addMonths(state.mortgage.dataInicio,24):null; const li=comExtra.schedule.find(r=>r.isLump);
     document.getElementById('cred-lump-note').textContent = !pe ? 'Preenche o início do crédito.' : 'Em vez de amortizar todos os meses, juntas o dinheiro e pagas tudo em '+monthLabel(pe)+', quando a multa baixa. Depois continuas a amortizar todos os meses.'; }catch(e){}
   try{ renderExtraConfirm(); }catch(e){ console.error(e); }
   try{ crV2(semExtra, comExtra); }catch(e){ console.error(e); }
@@ -5815,6 +6177,45 @@ function openSavingsModal(owner){
   const rows = r.list.map(m=>`<div class="mv-row"><span>${m.to==='Conta à ordem'?'Saiu da':'Foi para a'} ${m.to==='Conta à ordem'?m.from:m.to}<small>${formatDatePT(m.date)}${m.note?' · '+escapeHtml(m.note):''}</small></span><span class="num ${m.amount>=0?'pos':'neg'}">${m.amount>=0?'+':'−'}${fmtMoney(Math.abs(m.amount))}</span></div>`).join('');
   showInfoModal('Movimentos de poupança', `<p class="micro">Desde ${formatDatePT(r.start)} (início do ciclo).</p>${rows || '<p class="empty">Ainda não houve movimentos para ou das poupanças neste ciclo.</p>'}<div class="mv-tot"><span>Poupado</span><span class="num">${fmtMoney(a.actualSaved)} de ${fmtMoney(Math.max(0,a.recommended))}</span></div>`);
 }
+function leoSnap(){ const l=(state.leonorMensal||[]).slice().sort((a,b)=>a.month<b.month?-1:1); return l.length ? l[l.length-1] : null; }
+function leoShareAt(month){ return (state.investmentProducts||[]).reduce((t,p)=>t+(p.reforcos||[]).filter(r=>r.por==='leonor' && p.owner!=='leonor' && r.date<=month+'-31').reduce((a,r)=>a+(Number(r.amount)||0),0),0); }
+function renderLeoMensal(){
+  const box=document.getElementById('leo-hist'); if(!box) return;
+  const mes=document.getElementById('leo-mes'); if(mes && !mes.value) mes.value=todayISO().slice(0,7);
+  const l=(state.leonorMensal||[]).slice().sort((a,b)=>a.month<b.month?1:-1), E=fmtMoney;
+  const td='style="text-align:right;padding:6px 8px;"', tl='style="text-align:left;padding:6px 8px;"';
+  box.innerHTML = l.length ? `<table style="width:100%;border-collapse:collapse;font-size:14px;"><thead><tr style="border-bottom:1px solid var(--border);"><th ${tl}>Mês</th><th ${td}>Contas dela</th><th ${td}>Trade Republic</th><th ${td}>Total</th><th></th></tr></thead><tbody>${l.map(r=>{ const own=(Number(r.corrente)||0)+(Number(r.poupanca)||0), sh=leoShareAt(r.month);
+    return `<tr><td ${tl}>${monthLabel(r.month)}</td><td ${td} class="money-blur">${E(own)}</td><td ${td} class="money-blur">${E(sh)}</td><td ${td} class="money-blur"><b>${E(own+sh)}</b></td><td><button class="icon-btn" data-leodel="${r.month}" title="Remover">✕</button></td></tr>`; }).join('')}</tbody></table>` : '<p class="empty">Ainda sem registos. Enquanto não houver, a app usa os saldos iniciais dela.</p>';
+  box.querySelectorAll('[data-leodel]').forEach(b=>b.onclick=()=>{ state.leonorMensal=state.leonorMensal.filter(x=>x.month!==b.dataset.leodel); saveState(); renderAll(); });
+}
+(function(){ const bt=document.getElementById('leo-save'); if(!bt) return; bt.addEventListener('click',()=>{
+  const m=document.getElementById('leo-mes').value, c=parseFloat(document.getElementById('leo-corrente').value), p=parseFloat(document.getElementById('leo-poupanca').value);
+  if(!m || isNaN(c) || isNaN(p)){ showToast('Indica o mês e os dois valores.'); return; }
+  state.leonorMensal = (state.leonorMensal||[]).filter(x=>x.month!==m).concat([{ month:m, corrente:c, poupanca:p }]);
+  saveState(); renderAll(); showToast('Mês guardado.');
+}); })();
+function openHouseholdModal(){
+  const bal = liveBalances(), E = fmtMoney, ow = ['afonso','leonor'];
+  const k = (o,t)=>Number(bal[accKey(o,t)])||0;
+  const th = 'style="text-align:right;padding:6px 8px;"', td = 'style="text-align:right;padding:6px 8px;"', tl = 'style="text-align:left;padding:6px 8px;"';
+  const row = (lbl,t)=>`<tr><td ${tl}>${lbl}</td><td ${td} class="money-blur">${E(k('afonso',t))}</td><td ${td} class="money-blur">${E(k('leonor',t))}</td><td ${td} class="money-blur"><b>${E(k('afonso',t)+k('leonor',t))}</b></td></tr>`;
+  const tot = o => ['corrente','poupanca','investimento'].reduce((a,t)=>a+k(o,t),0);
+  let html = `<table style="width:100%;border-collapse:collapse;font-size:14px;"><thead><tr style="border-bottom:1px solid var(--border);"><th ${tl}></th><th ${th}>Afonso</th><th ${th}>Leonor</th><th ${th}>Total</th></tr></thead><tbody>${row('Conta à ordem','corrente')}${row('Poupança','poupanca')}${row('Investimentos','investimento')}<tr style="border-top:1px solid var(--border);"><td ${tl}><b>Total</b></td><td ${td} class="money-blur"><b>${E(tot('afonso'))}</b></td><td ${td} class="money-blur"><b>${E(tot('leonor'))}</b></td><td ${td} class="money-blur"><b>${E(tot('afonso')+tot('leonor'))}</b></td></tr></tbody></table>`;
+  ow.forEach(o=>{
+    const sb = savingsBreakdown(o).rows.filter(r=>r.amount>0.004);
+    const ps = (state.investmentProducts||[]).filter(p=>p.owner===o && p.type!=='Depósito a prazo' && p.type!=='Certificados de Aforro');
+    const ca = (state.investmentProducts||[]).filter(p=>p.owner===o && p.type==='Certificados de Aforro');
+    const line = (n,sub,v)=>`<div class="mv-row"><span>${escapeHtml(n)}${sub?`<small>${escapeHtml(sub)}</small>`:''}</span><span class="num money-blur">${E(v)}</span></div>`;
+    html += `<div style="margin-top:14px;font-weight:600;">Onde está o dinheiro de ${OWNER_LABEL[o]}</div>`
+      + line('Conta à ordem','',k(o,'corrente'))
+      + sb.map(r=>line(r.name.replace(' (dinheiro teu)',' (parte de '+OWNER_LABEL[o]+')'),'Poupança'+(r.bank?' · '+r.bank:''),r.amount)).join('')
+      + ps.map(p=>line(p.name,p.type+(p.bank?' · '+p.bank:''),Number(p.currentValue)||0)).join('')
+      + ((!ps.length && k(o,'investimento')>0.004)?line('Investimentos','',k(o,'investimento')):'')
+      + ca.map(p=>line(p.name,'fora do total',Number(p.currentValue)||0)).join('');
+  });
+  showInfoModal('Quanto cada um tem', html);
+}
+window.openHouseholdModal = openHouseholdModal;
 function openOwedModal(owner){
   const other = otherOwnerOf(owner), cur = state.receivableCycles[owner].current;
   const items = ((cur && !cur.paid) ? cur.items : []).concat(receivableLiveItems(owner));
@@ -5999,6 +6400,7 @@ function renderAll(){
   try{ if(ensureMonthModeCycles() && !isApplyingRemoteSnapshot) saveState(); }catch(e){ console.error(e); }
   try{ applyFeatures(); renderFeatUIs(); renderCycleUIs(); }catch(e){ console.error(e); }
   applyOwnerNames();
+  try{ renderLeoMensal(); }catch(e){ console.error(e); }
   updateTopbar();
   if(typeof applyBlurState === 'function') applyBlurState();
   // As recorrências (Salário, Renda, Poupança...) servem SÓ para as projeções — nunca geram
@@ -7106,6 +7508,7 @@ function updateSplitBar(){
 }
 (function initSplitBar(){
   const bar = document.getElementById('split-bar'); if(!bar) return;
+  const pctAt = ev => { const rc = bar.getBoundingClientRect(); return Math.round(Math.min(100, Math.max(0, (ev.clientX - rc.left)/rc.width*100))); };
   const drag = (id, fn) => {
     const h = document.getElementById(id);
     let off = 0;

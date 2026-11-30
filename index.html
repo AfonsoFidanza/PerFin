@@ -585,6 +585,18 @@
         <div id="tabela-transferencias"></div>
       </div>
 
+      <div class="card" id="leo-card">
+        <div class="card-title">Dinheiro da Leonor (registo mensal)</div>
+        <p class="helptext" style="margin-top:-6px;">Indica todos os meses o que a Leonor tem nas contas dela, sem contar a parte dela na Trade Republic. A app soma essa parte e guarda o histórico. O último registo substitui os saldos iniciais dela.</p>
+        <div class="grid grid-2">
+          <div class="field"><label>Mês</label><input type="month" id="leo-mes"></div>
+          <div class="field"><label>Conta à Ordem dela (€)</label><input type="number" id="leo-corrente" step="0.01"></div>
+          <div class="field"><label>Poupança dela, fora da Trade Republic (€)</label><input type="number" id="leo-poupanca" step="0.01"></div>
+        </div>
+        <button class="btn" id="leo-save" type="button">Guardar mês</button>
+        <div id="leo-hist" style="margin-top:14px;"></div>
+      </div>
+
       <details class="card" style="cursor:default;">
         <summary style="cursor:pointer; font-weight:600;">Saldos iniciais das contas</summary>
         <p class="helptext" style="margin-top:-6px;">O ponto de partida de cada conta, antes de começares a registar. Só precisas de fazer isto uma vez.</p>
