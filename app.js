@@ -767,6 +767,20 @@ function todayISO(){
   const d = new Date();
   return d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0');
 }
+// Última data usada ao criar qualquer registo, guardada só nesta sessão (sessionStorage).
+let _lastDateMem = '';
+function lastDateISO(max){
+  let v=''; try{ v = sessionStorage.getItem('perfin_last_date') || ''; }catch(e){ v=''; }
+  if(!v) v=_lastDateMem;
+  if(/^\d{4}-\d{2}-\d{2}$/.test(v) && (!max || v<=max)) return v;
+  return todayISO();
+}
+function rememberDate(iso){
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(iso||'')) return;
+  _lastDateMem = iso; try{ sessionStorage.setItem('perfin_last_date', iso); }catch(e){}
+  ['x-data','trip-inicio','trip-fim'].forEach(id=>{ const el=document.getElementById(id); if(el) el.value=iso; });
+}
+
 function monthKey(d){ return d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0'); }
 function monthLabel(key){ const [y,m] = key.split('-'); return monthNamesShort[parseInt(m,10)-1] + ' ' + y; }
 
@@ -1896,13 +1910,14 @@ function renderTrips(){
     saveState(); renderAll(); showToast('Viagem apagada.');
   }));
 }
+(function(){ const a=document.getElementById('trip-inicio'), b=document.getElementById('trip-fim'); if(a&&!a.value) a.value=lastDateISO(); if(b&&!b.value) b.value=lastDateISO(); })();
 document.getElementById('trip-add').addEventListener('click', ()=>{
   const nome = document.getElementById('trip-nome').value.trim();
   const inicio = document.getElementById('trip-inicio').value, fim = document.getElementById('trip-fim').value;
   if(!nome || !inicio || !fim){ showToast('Preenche o nome, o início e o fim da viagem.'); return; }
   if(fim < inicio){ showToast('O fim da viagem não pode ser antes do início.'); return; }
-  state.trips.push({ id: uid(), nome, inicio, fim });
-  document.getElementById('trip-nome').value = ''; document.getElementById('trip-inicio').value = ''; document.getElementById('trip-fim').value = '';
+  state.trips.push({ id: uid(), nome, inicio, fim }); rememberDate(fim);
+  document.getElementById('trip-nome').value = ''; document.getElementById('trip-inicio').value = lastDateISO(); document.getElementById('trip-fim').value = lastDateISO();
   saveState(); renderAll(); showToast('Viagem adicionada.');
 });
 let transDonutGroup = null;
@@ -3050,6 +3065,8 @@ function syncSegs(){
   const pw=document.getElementById('t-split-pct-wrap'), st=document.getElementById('t-split-type'); if(pw&&st) pw.style.display = st.value==='percentagem' ? 'flex' : 'none';
 }
 document.addEventListener('click', ev=>{ const b=ev.target.closest && ev.target.closest('.seg[data-seg-for] button'); if(!b) return; const sel=document.getElementById(b.parentElement.getAttribute('data-seg-for')); sel.value=b.getAttribute('data-v'); sel.dispatchEvent(new Event('change')); syncSegs(); });
+document.addEventListener('click', ()=>setTimeout(syncSegs,0));
+document.addEventListener('change', ()=>syncSegs());
 function resetSplitDefaults(){
   const q=document.getElementById('t-quem'); if(q && q.options.length){ q.value=q.options[0].value; }
   document.getElementById('t-split-type').value='igual'; document.getElementById('t-split-pct').value=50;
@@ -3273,45 +3290,48 @@ function renderTransacoes(){
     g.rows.push(r);
   });
 
+  const lrBadge = (txt)=> escapeHtml(String(txt||'?').trim().charAt(0).toUpperCase() || '?');
+  const lrAct = (editAttr, delAttr)=> `<div class="lr-act">${editAttr?`<button class="icon-btn" ${editAttr} title="Editar">✎</button>`:''}${delAttr?`<button class="icon-btn" ${delAttr} title="Remover">✕</button>`:''}</div>`;
   const xferRowHtml = (t) => {
     const rb = runBal[t.id];
-    const toC = t.toType === 'corrente', frC = t.fromType === 'corrente';
-    const sign = toC ? '+' : (frC ? '−' : 'T');
-    const who = t.fromOwner === t.toOwner ? `<span class="tag ${t.fromOwner==='afonso'?'tag-afonso':'tag-leonor'}">${OWNER_LABEL[t.fromOwner]}</span>` : `<span class="tag">${OWNER_LABEL[t.fromOwner]} para ${OWNER_LABEL[t.toOwner]}</span>`;
-    return `<tr>
-      <td>${formatDatePT(t.date)}</td>
-      <td>${who}</td>
-      <td><span class="tag" style="color:var(--savings)">Transferência</span></td>
-      <td>${ACCOUNT_TYPE_LABEL[t.fromType]} <span style="opacity:.6;">para</span> ${ACCOUNT_TYPE_LABEL[t.toType]}${t.templateId ? ' <span class="tag">recorrente</span>' : ''}${t.auto ? ' <span class="tag">automático</span>' : ''}</td>
-      <td><span class="micro">—</span></td>
-      <td>${escapeHtml(t.desc||'')}</td>
-      <td class="num" style="color:var(--text-dim)">${fmtMoney(t.amount)}${rb ? `<div class="micro" style="color:var(--text-dim); font-weight:400;" title="Saldo da conta à ordem de ${OWNER_LABEL[rb.who]} depois deste movimento">${fmtMoney(rb.value)}</div>` : ''}</td>
-      <td><div class="row-actions"><button class="icon-btn" data-del-xfer="${t.id}">✕</button></div></td>
-    </tr>`;
+    const fromL = ACCOUNT_TYPE_LABEL[t.fromType], toL = ACCOUNT_TYPE_LABEL[t.toType];
+    const title = (t.desc||'').trim() || (fromL+' para '+toL);
+    const who = t.fromOwner === t.toOwner ? OWNER_LABEL[t.fromOwner] : (OWNER_LABEL[t.fromOwner]+' para '+OWNER_LABEL[t.toOwner]);
+    const whoCls = t.fromOwner === t.toOwner ? (t.fromOwner==='afonso'?'a':'l') : 'c';
+    const chips = `${t.templateId ? '<span class="lr-chip">recorrente</span>' : ''}${t.auto ? '<span class="lr-chip">automático</span>' : ''}`;
+    return `<div class="lr neu">
+      <div class="lr-dot">${lrBadge(title)}</div>
+      <div class="lr-main"><div class="lr-t">${escapeHtml(title)}${chips}</div><div class="lr-s">Transferência<span class="lr-sub"> · ${escapeHtml(who)}</span></div></div>
+      <div class="lr-c lr-who ${whoCls}">${escapeHtml(who)}</div>
+      <div class="lr-c">${fromL} para ${toL}</div>
+      <div class="lr-amt"><b>${fmtMoney(t.amount)}</b>${rb ? `<small title="Saldo da conta à ordem de ${OWNER_LABEL[rb.who]} depois deste movimento">${fmtMoney(rb.value)}</small>` : ''}</div>
+      ${lrAct('', `data-del-xfer="${t.id}"`)}
+    </div>`;
   };
   const rowHtml = (e) => {
     const isIncome = e.type === 'receita';
-    let quemHtml;
+    let whoTxt, whoCls, note = '';
     if(e.owner === 'conjunto'){
       const shares = splitShares(e.amount, e.splitType, e.splitPercentAfonso);
-      const payerNote = e.payer
-        ? `<div class="micro">Paga ${OWNER_LABEL[e.payer]} · ${OWNER_LABEL[otherOwnerOf(e.payer)]} reembolsa ${fmtMoney(shares[otherOwnerOf(e.payer)])} no mês seguinte</div>`
-        : `<div class="micro">${OWNER_LABEL.afonso} ${fmtMoney(shares.afonso)} · ${OWNER_LABEL.leonor} ${fmtMoney(shares.leonor)}</div>`;
-      quemHtml = `<span class="tag">Conjunto</span>${payerNote}`;
-    } else {
-      quemHtml = `<span class="tag ${e.owner==='afonso'?'tag-afonso':'tag-leonor'}">${OWNER_LABEL[e.owner]}</span>`;
-    }
-    return `<tr>
-      <td>${formatDatePT(e.date)}</td>
-      <td>${quemHtml}</td>
-      <td><span class="tag" style="color:${isIncome?'var(--income)':'var(--expense)'}">${isIncome?'Receita':'Despesa'}</span></td>
-      <td>${e.category}${(!isIncome && e.essential) ? ' <span class="tag">essencial</span>' : ''}${e.generated ? ' <span class="tag">recorrente</span>' : ''}${(!isIncome && e.excludeFromBudget) ? ' <span class="tag" title="Não conta para o orçamento pessoal">fora do orçamento</span>' : ''}</td>
-      <td>${e.banco ? `<span class="tag">${e.banco}</span>` : '<span class="micro">—</span>'}</td>
-      <td>${escapeHtml(e.desc||'')}</td>
-      <td class="num" style="color:${isIncome?'var(--income)':'var(--expense)'}">${fmtMoney(e.amount)}${runBal[e.id] ? `<div class="micro" style="color:var(--text-dim); font-weight:400;" title="Saldo da conta à ordem de ${OWNER_LABEL[runBal[e.id].who]} depois deste movimento">${fmtMoney(runBal[e.id].value)}</div>` : ''}</td>
-      <td><div class="row-actions"><button class="icon-btn" data-edit-entry="${e.id}">✎</button><button class="icon-btn" data-del-entry="${e.id}">✕</button></div></td>
-    </tr>`;
+      note = e.payer
+        ? `Paga ${OWNER_LABEL[e.payer]}, ${OWNER_LABEL[otherOwnerOf(e.payer)]} reembolsa ${fmtMoney(shares[otherOwnerOf(e.payer)])}`
+        : `${OWNER_LABEL.afonso} ${fmtMoney(shares.afonso)}, ${OWNER_LABEL.leonor} ${fmtMoney(shares.leonor)}`;
+      whoTxt = 'Conjunto'; whoCls = 'c';
+    } else { whoTxt = OWNER_LABEL[e.owner]; whoCls = e.owner==='afonso'?'a':'l'; }
+    const title = (e.desc||'').trim() || e.category;
+    const sub = (e.desc||'').trim() ? e.category : '';
+    const chips = `${(!isIncome && e.essential) ? '<span class="lr-chip">essencial</span>' : ''}${e.generated ? '<span class="lr-chip">recorrente</span>' : ''}${(!isIncome && e.excludeFromBudget) ? '<span class="lr-chip" title="Não conta para o orçamento pessoal">fora do orçamento</span>' : ''}`;
+    const rb = runBal[e.id];
+    return `<div class="lr ${isIncome?'inc':'exp'}">
+      <div class="lr-dot">${lrBadge(title)}</div>
+      <div class="lr-main"><div class="lr-t">${escapeHtml(title)}${chips}</div><div class="lr-s">${escapeHtml(sub||e.category)}<span class="lr-sub"> · ${escapeHtml(whoTxt)}</span>${note?`<span class="lr-note"> · ${escapeHtml(note)}</span>`:''}</div></div>
+      <div class="lr-c lr-who ${whoCls}">${escapeHtml(whoTxt)}</div>
+      <div class="lr-c">${e.banco ? escapeHtml(e.banco) : ''}</div>
+      <div class="lr-amt"><b>${fmtMoney(e.amount)}</b>${rb ? `<small title="Saldo da conta à ordem de ${OWNER_LABEL[rb.who]} depois deste movimento">${fmtMoney(rb.value)}</small>` : ''}</div>
+      ${lrAct(`data-edit-entry="${e.id}"`, `data-del-entry="${e.id}"`)}
+    </div>`;
   };
+  const lrDayLabel = (iso)=>{ const [y,m,d]=iso.split('-').map(Number); const mn=['janeiro','fevereiro','março','abril','maio','junho','julho','agosto','setembro','outubro','novembro','dezembro'][m-1]; return d+' de '+mn+(y!==new Date().getFullYear()?' de '+y:''); };
 
   let html = '';
   groups.forEach(g=>{
@@ -3323,11 +3343,14 @@ function renderTransacoes(){
         <span class="month-group-count micro">${g.rows.length} registo${g.rows.length===1?'':'s'}</span>
       </button>`;
     if(isOpen){
-      html += `<div class="month-group-body">
-        <table><thead><tr><th>Data</th><th>De quem</th><th>Tipo</th><th>Categoria</th><th>Banco</th><th>Descrição</th><th style="text-align:right;">Valor</th><th></th></tr></thead><tbody>
-        ${g.rows.map(r => r.kind==='t' ? xferRowHtml(r.t) : rowHtml(r.e)).join('')}
-        </tbody></table>
-      </div>`;
+      html += `<div class="month-group-body"><div class="lr-colh"><span></span><span>Descrição</span><span>De quem</span><span>Banco</span><span>Valor</span><span></span></div>`;
+      let lastDay = '';
+      g.rows.forEach(r=>{
+        const dIso = r.kind==='t' ? r.t.date : r.e.date;
+        if(dIso !== lastDay){ lastDay = dIso; html += `<div class="lr-dh">${lrDayLabel(dIso)}</div>`; }
+        html += r.kind==='t' ? xferRowHtml(r.t) : rowHtml(r.e);
+      });
+      html += `</div>`;
     }
     html += `</div>`;
   });
@@ -3411,42 +3434,38 @@ function renderRecorrentes(){
   const container = document.getElementById('tabela-recorrentes');
   if(state.recurring.length === 0){ container.innerHTML = '<div class="empty">Ainda não criaste nenhuma recorrência.</div>'; return; }
   const kindLabel = { receita:'Receita', despesa:'Despesa', transferencia:'Transferência' };
-  let html = `<table><thead><tr><th>Nome</th><th>Tipo</th><th>De quem</th><th>Paga primeiro</th><th>Abater</th><th>Banco</th><th style="text-align:right;">Valor habitual</th><th>Desde</th><th>Estado</th><th></th></tr></thead><tbody>`;
+  let html = `<div class="lr-wrap"><div class="lr-colh"><span></span><span>Descrição</span><span>De quem</span><span>Banco</span><span>Valor habitual</span><span></span></div>`;
   state.recurring.forEach(tpl=>{
     const quemLabel = tpl.owner === 'conjunto' ? 'Conjunto' : OWNER_LABEL[tpl.owner];
     const isConjuntoDespesa = tpl.kind === 'despesa' && tpl.owner === 'conjunto';
     const payerCell = isConjuntoDespesa
-      ? `<select class="payer-inline" data-payer-rec="${tpl.id}" style="background:var(--surface-2); border:1px solid var(--border); color:var(--text); padding:5px 7px; border-radius:6px; font-size:12.5px;">
+      ? `<label class="lr-opt"><span>Paga primeiro</span><select class="payer-inline" data-payer-rec="${tpl.id}">
           <option value="afonso" ${tpl.payer==='afonso'?'selected':''}>Afonso</option>
           <option value="leonor" ${tpl.payer==='leonor'?'selected':''}>Leonor</option>
-          <option value="" ${!tpl.payer?'selected':''}>— dividido na hora —</option>
-        </select>`
-      : '<span class="micro">—</span>';
+          <option value="" ${!tpl.payer?'selected':''}>Dividido na hora</option>
+        </select></label>`
+      : '';
     const otherTemplates = state.recurring.filter(t => t.id !== tpl.id);
     const offsetCell = (tpl.kind === 'despesa' || tpl.kind === 'receita')
-      ? `<select class="offset-inline" data-offset-rec="${tpl.id}" style="background:var(--surface-2); border:1px solid var(--border); color:var(--text); padding:5px 7px; border-radius:6px; font-size:12.5px; max-width:140px;">
-          <option value="">— nenhuma —</option>
+      ? `<label class="lr-opt"><span>Abater</span><select class="offset-inline" data-offset-rec="${tpl.id}">
+          <option value="">Nenhuma</option>
           ${otherTemplates.map(t=>`<option value="${t.id}" ${tpl.offsetTemplateId===t.id?'selected':''}>${escapeHtml(t.name)}</option>`).join('')}
-        </select>`
-      : '<span class="micro">—</span>';
-    html += `<tr>
-      <td>${escapeHtml(tpl.name)}${tpl.kind==='transferencia' ? '<div class="micro">'+ACCOUNT_TYPE_LABEL[tpl.paraTipo||'poupanca']+'</div>' : ''}${tpl.forNextMonth ? ' <span class="tag">mês seguinte</span>' : ''}</td>
-      <td><span class="tag">${kindLabel[tpl.kind]}</span></td>
-      <td>${quemLabel}</td>
-      <td>${payerCell}</td>
-      <td>${offsetCell}</td>
-      <td>${tpl.banco ? `<span class="tag">${tpl.banco}</span>` : '<span class="micro">—</span>'}</td>
-      <td class="num">${fmtMoney(tpl.amount)}</td>
-      <td>${monthLabel(tpl.startMonth)}</td>
-      <td><span class="tag" style="color:${tpl.active?'var(--income)':'var(--text-dim)'}">${tpl.active?'Ativa':'Pausada'}</span></td>
-      <td><div class="row-actions">
-        <button class="icon-btn" data-edit-rec="${tpl.id}">✎</button>
-        <button class="icon-btn" data-toggle-rec="${tpl.id}" style="color:var(--text-muted);">${tpl.active?'Pausar':'Ativar'}</button>
-        <button class="icon-btn" data-del-rec="${tpl.id}">✕</button>
-      </div></td>
-    </tr>`;
+        </select></label>`
+      : '';
+    const tone = tpl.kind==='receita' ? 'inc' : (tpl.kind==='despesa' ? 'exp' : 'neu');
+    html += `<div class="lr ${tone}${tpl.active?'':' off'}">
+      <div class="lr-dot">${escapeHtml(String(tpl.name||'?').charAt(0).toUpperCase())}</div>
+      <div class="lr-main"><div class="lr-t">${escapeHtml(tpl.name)}${tpl.forNextMonth ? '<span class="lr-chip">mês seguinte</span>' : ''}</div>
+        <div class="lr-s">${kindLabel[tpl.kind]}${tpl.kind==='transferencia' ? ', '+ACCOUNT_TYPE_LABEL[tpl.paraTipo||'poupanca'] : ''}<span class="lr-sub"> · ${quemLabel}</span><span class="lr-since"> · desde ${monthLabel(tpl.startMonth)}</span> · <button type="button" class="lr-toggle" data-toggle-rec="${tpl.id}" style="color:${tpl.active?'var(--income)':'var(--text-dim)'};">${tpl.active?'Ativa':'Pausada'}</button></div>
+</div>
+      <div class="lr-c lr-who">${quemLabel}</div>
+      <div class="lr-c">${tpl.banco ? escapeHtml(tpl.banco) : ''}</div>
+      <div class="lr-amt"><b>${fmtMoney(tpl.amount)}</b></div>
+      <div class="lr-act"><button class="icon-btn" data-edit-rec="${tpl.id}" title="Editar">✎</button><button class="icon-btn" data-del-rec="${tpl.id}" title="Remover">✕</button></div>
+      ${(payerCell||offsetCell) ? `<div class="lr-opts">${payerCell}${offsetCell}</div>` : ''}
+    </div>`;
   });
-  html += '</tbody></table>';
+  html += '</div>';
   container.innerHTML = html;
 
   container.querySelectorAll('[data-edit-rec]').forEach(btn=>{
@@ -3651,18 +3670,19 @@ function renderTransferencias(){
   Object.keys(months).sort().reverse().forEach(m=>{
     const list = months[m], tot = list.reduce((a,t)=>a+(Number(t.amount)||0),0), cc = cycAll.find(x=>x.start===m);
     html += `<div style="display:flex; justify-content:space-between; margin:14px 0 4px; font-weight:600;"><span>${cc ? 'Ciclo ' + cycLabel(cc) : 'Antes do primeiro ciclo'}</span><span class="micro money-blur">${fmtMoney(tot)} movidos</span></div>`;
+    html += '<div class="lr-wrap">';
     list.forEach(t=>{
       const considera = t.considerarPoupanca !== false, ki = KIND_INFO[transferKind(t)];
-      html += `<div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap; padding:10px 0; border-bottom:1px solid rgba(128,128,128,.25);">
-        <div style="flex:0 0 52px;" class="micro">${formatDatePT(t.date).slice(0,5)}</div>
-        <span style="flex:0 0 auto; padding:2px 9px; border-radius:999px; font-size:11px; font-weight:600; color:#fff; background:${ki[1]};">${ki[0]}</span>
-        <div style="flex:1 1 220px; min-width:0;">
-          <div style="font-size:14px;">${OWNER_LABEL[t.fromOwner]} · ${ACCOUNT_TYPE_LABEL[t.fromType]} <span style="opacity:.6;">para</span> ${OWNER_LABEL[t.toOwner]} · ${ACCOUNT_TYPE_LABEL[t.toType]}</div>
-          <div class="micro">${escapeHtml(t.desc||'')}${t.templateId ? ' <span class="tag">recorrente</span>' : ''}${t.auto ? ' <span class="tag">automático</span>' : ''}</div></div>
-        <strong class="money-blur" style="white-space:nowrap;">${fmtMoney(t.amount)}</strong>
-        <button class="icon-btn" data-toggle-considera="${t.id}" title="Conta para poupança? Clica para mudar" style="font-size:12px; color:${considera?'var(--income)':'var(--text-dim)'};">${considera ? '✓ conta' : '✕ não conta'}</button>
-        <button class="icon-btn" data-del-transfer="${t.id}">✕</button></div>`;
+      const fromTxt = OWNER_LABEL[t.fromOwner]+', '+ACCOUNT_TYPE_LABEL[t.fromType], toTxt = OWNER_LABEL[t.toOwner]+', '+ACCOUNT_TYPE_LABEL[t.toType];
+      const title = (t.desc||'').trim() || (ACCOUNT_TYPE_LABEL[t.fromType]+' para '+ACCOUNT_TYPE_LABEL[t.toType]);
+      html += `<div class="lr neu">
+        <div class="lr-dot" style="background:${ki[1]}22;color:${ki[1]};">${escapeHtml(title.charAt(0).toUpperCase())}</div>
+        <div class="lr-main"><div class="lr-t">${escapeHtml(title)}${t.templateId ? '<span class="lr-chip">recorrente</span>' : ''}${t.auto ? '<span class="lr-chip">automático</span>' : ''}</div><div class="lr-s">${ki[0]}<span class="lr-sub"> · ${formatDatePT(t.date).slice(0,5)}</span></div></div>
+        <div class="lr-c lr-who ${t.fromOwner===t.toOwner?(t.fromOwner==='afonso'?'a':'l'):'c'}">${escapeHtml(t.fromOwner===t.toOwner ? OWNER_LABEL[t.fromOwner] : (OWNER_LABEL[t.fromOwner]+' para '+OWNER_LABEL[t.toOwner]))}</div><div class="lr-c"></div>
+        <div class="lr-amt"><b class="money-blur">${fmtMoney(t.amount)}</b><small><button type="button" class="lr-toggle" data-toggle-considera="${t.id}" title="Conta para poupança? Clica para mudar" style="color:${considera?'var(--income)':'var(--text-dim)'};">${considera ? 'conta' : 'não conta'}</button></small></div>
+        <div class="lr-act"><button class="icon-btn" data-del-transfer="${t.id}" title="Remover">✕</button></div></div>`;
     });
+    html += '</div>';
   });
   container.innerHTML = html;
 
@@ -5240,13 +5260,13 @@ function caForm(container,pid,hid){
   const g=k=>{ const e=pop.querySelector(`[data-hf="${k}"]`); return e?e.value:''; };
   pop.style.display='';
   if(!h){
-    pop.innerHTML=`<div class="sim-fields" style="margin:0;">${f('Nome (opcional)',inp('name','text','',null,'ex: Série F jan 2025'))}${f('Valor depositado',inp('amt','number','','€'))}${f('Data do depósito',inp('date','date',todayISO()))}${f('Taxa anual bruta',inp('rate','number',ivRateAt(p,todayISO()),'%'))}${f('Juros a cada (meses)',inp('per','number',3,'meses'))}
+    pop.innerHTML=`<div class="sim-fields" style="margin:0;">${f('Nome (opcional)',inp('name','text','',null,'ex: Série F jan 2025'))}${f('Valor depositado',inp('amt','number','','€'))}${f('Data do depósito',inp('date','date',lastDateISO(todayISO())))}${f('Taxa anual bruta',inp('rate','number',ivRateAt(p,todayISO()),'%'))}${f('Juros a cada (meses)',inp('per','number',3,'meses'))}
       <button type="button" class="btn" data-hsave>Adicionar</button><button type="button" class="btn secondary" data-hcancel>Cancelar</button></div>`;
     pop.querySelector('[data-hcancel]').onclick=()=>{ pop.style.display='none'; };
     pop.querySelector('[data-hsave]').onclick=()=>{
       const amt=Math.max(0,parseFloat(g('amt'))||0), date=g('date')||todayISO(), rate=parseFloat(g('rate'));
       if(!amt||isNaN(rate)){ showToast('Preenche o valor e a taxa.'); return; }
-      p.holdings.push({id:uid(),name:g('name').trim()||('Depósito '+formatDatePT(date)),ca:true,qty:1,cost:amt,date,period:Math.max(1,parseInt(g('per'))||3),rates:[{from:date,rate}]});
+      rememberDate(date); p.holdings.push({id:uid(),name:g('name').trim()||('Depósito '+formatDatePT(date)),ca:true,qty:1,cost:amt,date,period:Math.max(1,parseInt(g('per'))||3),rates:[{from:date,rate}]});
       caRefresh(p); p.currentValue=ivHSum(p); p.valueLog.push({date:todayISO(),value:p.currentValue}); ivSave('Subscrição adicionada.');
     };
     return;
@@ -5282,7 +5302,7 @@ function ivHForm(container,pid,hid){
     pop.querySelector('[data-hsave]').onclick=()=>{
       const name=g('name').trim(), qty=cfg?Math.max(0,parseFloat(g('qty'))||0):1, amt=Math.max(0,parseFloat(g('amt'))||0), date=g('date')||todayISO();
       if(!name||!amt||(cfg&&!qty)){ showToast('Preenche o nome, a quantidade e quanto investiste.'); return; }
-      p.holdings.push({id:uid(),name,qty,cost:amt,value:amt,log:[{date,qty,value:amt,cost:amt}]});
+      rememberDate(date); p.holdings.push({id:uid(),name,qty,cost:amt,value:amt,log:[{date,qty,value:amt,cost:amt}]});
       p.currentValue=ivHSum(p); p.valueLog.push({date:todayISO(),value:p.currentValue}); ivSave('Subdivisão adicionada.');
     };
     return;
@@ -5346,7 +5366,7 @@ function dpForm(container,pid,rid){
   const f=(lbl,inner)=>`<label class="sim-f"><span>${lbl}</span><span class="set-pill">${inner}</span></label>`;
   const g=k=>{ const e=pop.querySelector(`[data-hf="${k}"]`); return e?e.value:''; };
   pop.style.display='';
-  pop.innerHTML=`<div class="sim-fields" style="margin:0;">${f('Quanto reforçaste?',`<input type="number" min="0" step="any" data-hf="amt" placeholder="0,00" value="${ed?ed.amount:''}"><b>€</b>`)}${f('Quando?',`<input type="date" data-hf="date" value="${ed?ed.date:todayISO()}" max="${todayISO()}">`)}${f('Taxa anual',`<input type="number" min="0" step="any" data-hf="rate" value="${ed?ed.rate:ivRateAt(p,todayISO())}"><b>%</b>`)}${ed?'':ivSrcSelect(p)}${f('Dinheiro de',`<select data-hf="por"><option value="">${OWNER_LABEL[p.owner]}</option><option value="${otherOwnerOf(p.owner)}"${ed&&ed.por&&ed.por!==p.owner?' selected':''}>${OWNER_LABEL[otherOwnerOf(p.owner)]}</option></select>`)}
+  pop.innerHTML=`<div class="sim-fields" style="margin:0;">${f('Quanto reforçaste?',`<input type="number" min="0" step="any" data-hf="amt" placeholder="0,00" value="${ed?ed.amount:''}"><b>€</b>`)}${f('Quando?',`<input type="date" data-hf="date" value="${ed?ed.date:lastDateISO(todayISO())}" max="${todayISO()}">`)}${f('Taxa anual',`<input type="number" min="0" step="any" data-hf="rate" value="${ed?ed.rate:ivRateAt(p,todayISO())}"><b>%</b>`)}${ed?'':ivSrcSelect(p)}${f('Dinheiro de',`<select data-hf="por"><option value="">${OWNER_LABEL[p.owner]}</option><option value="${otherOwnerOf(p.owner)}"${ed&&ed.por&&ed.por!==p.owner?' selected':''}>${OWNER_LABEL[otherOwnerOf(p.owner)]}</option></select>`)}
     <button type="button" class="btn" data-hsave>${ed?'Guardar':'Adicionar'}</button><button type="button" class="btn secondary" data-hcancel>Cancelar</button></div>`;
   pop.querySelector('[data-hcancel]').onclick=()=>{ pop.style.display='none'; pop.innerHTML=''; };
   pop.querySelector('[data-hsave]').onclick=()=>{
@@ -5356,7 +5376,7 @@ function dpForm(container,pid,rid){
       if(ed.trId){ const t=state.transfers.find(x=>x.id===ed.trId); if(t){ t.amount=amt; t.date=date; } }
       p.currentValue=Math.max(0,(Number(p.currentValue)||0)+amt-old); p.valueLog.push({date:todayISO(),value:p.currentValue}); ivSave('Reforço atualizado.'); return; }
     const sel=pop.querySelector('[data-src]'), trId=ivSrcTransfer(p,sel?sel.value:'novo',amt,date,null);
-    p.reforcos.push({id:uid(),date,amount:amt,rate,trId:trId||undefined,por:g('por')||undefined}); p.currentValue=(Number(p.currentValue)||0)+amt; p.valueLog.push({date:todayISO(),value:p.currentValue}); ivSave('Reforço registado.');
+    rememberDate(date); p.reforcos.push({id:uid(),date,amount:amt,rate,trId:trId||undefined,por:g('por')||undefined}); p.currentValue=(Number(p.currentValue)||0)+amt; p.valueLog.push({date:todayISO(),value:p.currentValue}); ivSave('Reforço registado.');
   };
 }
 function ivEntries(p){
@@ -6184,8 +6204,12 @@ function renderLeoMensal(){
   const mes=document.getElementById('leo-mes'); if(mes && !mes.value) mes.value=todayISO().slice(0,7);
   const l=(state.leonorMensal||[]).slice().sort((a,b)=>a.month<b.month?1:-1), E=fmtMoney;
   const td='style="text-align:right;padding:6px 8px;"', tl='style="text-align:left;padding:6px 8px;"';
-  box.innerHTML = l.length ? `<table style="width:100%;border-collapse:collapse;font-size:14px;"><thead><tr style="border-bottom:1px solid var(--border);"><th ${tl}>Mês</th><th ${td}>Contas dela</th><th ${td}>Trade Republic</th><th ${td}>Total</th><th></th></tr></thead><tbody>${l.map(r=>{ const own=(Number(r.corrente)||0)+(Number(r.poupanca)||0), sh=leoShareAt(r.month);
-    return `<tr><td ${tl}>${monthLabel(r.month)}</td><td ${td} class="money-blur">${E(own)}</td><td ${td} class="money-blur">${E(sh)}</td><td ${td} class="money-blur"><b>${E(own+sh)}</b></td><td><button class="icon-btn" data-leodel="${r.month}" title="Remover">✕</button></td></tr>`; }).join('')}</tbody></table>` : '<p class="empty">Ainda sem registos. Enquanto não houver, a app usa os saldos iniciais dela.</p>';
+  box.innerHTML = l.length ? `<div class="lr-wrap"><div class="lr-colh"><span></span><span>Mês</span><span>Contas dela</span><span>Trade Republic</span><span>Total</span><span></span></div>${l.map(r=>{ const own=(Number(r.corrente)||0)+(Number(r.poupanca)||0), sh=leoShareAt(r.month);
+    return `<div class="lr neu"><div class="lr-dot">${escapeHtml(monthLabel(r.month).charAt(0).toUpperCase())}</div>
+      <div class="lr-main"><div class="lr-t">${monthLabel(r.month)}</div><div class="lr-s">Registo mensal<span class="lr-sub money-blur"> · contas ${E(own)}, Trade Republic ${E(sh)}</span></div></div>
+      <div class="lr-c money-blur">${E(own)}</div><div class="lr-c money-blur">${E(sh)}</div>
+      <div class="lr-amt"><b class="money-blur">${E(own+sh)}</b></div>
+      <div class="lr-act"><button class="icon-btn" data-leodel="${r.month}" title="Remover">✕</button></div></div>`; }).join('')}</div>` : '<p class="empty">Ainda sem registos. Enquanto não houver, a app usa os saldos iniciais dela.</p>';
   box.querySelectorAll('[data-leodel]').forEach(b=>b.onclick=()=>{ state.leonorMensal=state.leonorMensal.filter(x=>x.month!==b.dataset.leodel); saveState(); renderAll(); });
 }
 (function(){ const bt=document.getElementById('leo-save'); if(!bt) return; bt.addEventListener('click',()=>{
@@ -6277,7 +6301,7 @@ function renderQCards(owner){
     document.querySelectorAll('[data-qk-tipo]').forEach(b=>b.classList.toggle('on', b.getAttribute('data-qk-tipo')===qkTipo));
   }
   $('fab-add').addEventListener('click', ()=>{
-    $('qk-valor').value=''; $('qk-desc').value=''; $('qk-data').value = todayISO(); $('qk-quem').value=''; resetSplitDefaults();
+    $('qk-valor').value=''; $('qk-desc').value=''; $('qk-data').value = lastDateISO(); $('qk-quem').value=''; resetSplitDefaults();
     fillQk(); $('quick-modal').classList.add('show'); setTimeout(()=>$('qk-valor').focus(), 60);
   });
   document.querySelectorAll('[data-qk-tipo]').forEach(b=>b.addEventListener('click', ()=>{ qkTipo = b.getAttribute('data-qk-tipo'); fillQk(); }));
@@ -6547,8 +6571,8 @@ document.getElementById('t-categoria').addEventListener('change', ()=>{
     resetSplitDefaults();
   }
 });
-document.getElementById('t-data').value = todayISO();
-document.getElementById('t-data-btn').textContent = formatDatePT(todayISO());
+document.getElementById('t-data').value = lastDateISO();
+document.getElementById('t-data-btn').textContent = formatDatePT(lastDateISO());
 updateQuemOptions();
 populateCategorySelect();
 
@@ -6648,8 +6672,8 @@ function cancelEditEntry(){
   document.getElementById('form-transacao-submit').textContent = 'Adicionar registo';
   document.getElementById('form-transacao-cancel').style.display = 'none';
   document.getElementById('form-transacao').reset();
-  document.getElementById('t-data').value = todayISO();
-  document.getElementById('t-data-btn').textContent = formatDatePT(todayISO());
+  document.getElementById('t-data').value = lastDateISO();
+  document.getElementById('t-data-btn').textContent = formatDatePT(lastDateISO());
   updateQuemOptions();
   populateCategorySelect();
 }
@@ -6725,13 +6749,13 @@ document.getElementById('form-transacao').addEventListener('submit', (ev)=>{
     tripId
   };
   snapUndo();
-  state.entries.push(entry);
+  state.entries.push(entry); rememberDate(entry.date);
   saveState();
   document.getElementById('t-valor').value = '';
   document.getElementById('t-desc').value = '';
   document.getElementById('t-bt').value = '';
-  document.getElementById('t-data').value = todayISO();
-  document.getElementById('t-data-btn').textContent = formatDatePT(todayISO());
+  document.getElementById('t-data').value = lastDateISO();
+  document.getElementById('t-data-btn').textContent = formatDatePT(lastDateISO());
   document.getElementById('t-proximo-mes').checked = false;
   document.getElementById('t-excluir-budget').checked = false;
   resetSplitDefaults();
@@ -6929,7 +6953,7 @@ document.getElementById('form-override').addEventListener('submit', (ev)=>{
 });
 
 /* ======================= FORM HANDLERS: TRANSFERÊNCIAS ======================= */
-document.getElementById('x-data').value = todayISO();
+document.getElementById('x-data').value = lastDateISO();
 populateTransferSelects();
 setTimeout(()=>{ try{ refreshXSubs(); }catch(e){} },0);
 
@@ -6989,12 +7013,12 @@ document.getElementById('form-transferencia').addEventListener('submit', (ev)=>{
   const [toOwner, toType] = para.split('_');
   const transfer = { id: uid(), date:data, fromOwner, fromType, toOwner, toType, amount:valor, desc };
   if(fromSub) transfer.fromSub = fromSub; if(toSub) transfer.toSub = toSub;
-  state.transfers.push(transfer);
+  state.transfers.push(transfer); rememberDate(transfer.date);
   if(fromSub && String(fromSub).indexOf('p:')===0 && (fromType==='poupanca'||fromType==='investimento')){ const pr=state.investmentProducts.find(x=>'p:'+x.id===fromSub); if(pr){ pr.currentValue=Math.max(0,(Number(pr.currentValue)||0)-valor); transfer.prodAdj=true; } }
   saveState();
   document.getElementById('x-valor').value = '';
   document.getElementById('x-desc').value = '';
-  document.getElementById('x-data').value = todayISO();
+  document.getElementById('x-data').value = lastDateISO();
   renderAll(); refreshXSubs();
   showToast('Transferência adicionada.');
   checkSavingsCongrats(transfer);

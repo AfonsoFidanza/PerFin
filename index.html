@@ -441,11 +441,12 @@
               </div>
               <div class="field">
                 <label>Tipo</label>
-                <select id="r-kind">
+<select id="r-kind" style="display:none;">
                   <option value="receita">Receita</option>
                   <option value="despesa">Despesa</option>
                   <option value="transferencia">Transferência p/ poupança</option>
                 </select>
+                <div class="seg seg-full" data-seg-for="r-kind"><button type="button" data-v="receita">Receita</button><button type="button" data-v="despesa">Despesa</button><button type="button" data-v="transferencia">Transferência</button></div>
               </div>
               <div class="field">
                 <label>De quem</label>
@@ -1388,10 +1389,11 @@
             <div class="form-row">
               <div class="field">
                 <label>Tipo</label>
-                <select id="t-tipo">
+                <select id="t-tipo" style="display:none;">
                   <option value="receita">Receita</option>
                   <option value="despesa">Despesa</option>
                 </select>
+                <div class="seg seg-full" data-seg-for="t-tipo"><button type="button" data-v="despesa">Despesa</button><button type="button" data-v="receita">Receita</button></div>
               </div>
               <div class="field">
                 <label>De quem</label>
@@ -1414,6 +1416,17 @@
               <div class="field">
                 <label>Categoria</label>
                 <select id="t-categoria"></select>
+              </div>
+              <div class="field">
+                <label>Banco / Conta</label>
+                <select id="t-banco">
+                  <option value="">— Sem banco definido —</option>
+                  <option>ActiveBank</option>
+                  <option>Revolut</option>
+                  <option>Caixa Débito</option>
+                  <option>Caixa Crédito</option>
+                  <option>BPI</option>
+                </select>
               </div>
             </div>
             <div class="form-row" id="t-bt-wrap" style="display:none;">
@@ -1449,17 +1462,7 @@
               <div class="sb-hint">A app soma isto no Painel como "a receber" no mês seguinte — não cria transferência sozinha.</div>
             </div>
             <div class="form-row">
-              <div class="field">
-                <label>Banco / Conta</label>
-                <select id="t-banco">
-                  <option value="">— Sem banco definido —</option>
-                  <option>ActiveBank</option>
-                  <option>Revolut</option>
-                  <option>Caixa Débito</option>
-                  <option>Caixa Crédito</option>
-                  <option>BPI</option>
-                </select>
-              </div>
+              
               <div class="field checkbox" id="t-essencial-wrap">
                 <input type="checkbox" id="t-essencial" checked>
                 <label for="t-essencial">Despesa fundo de emergência</label>
