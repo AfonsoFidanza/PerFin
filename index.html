@@ -1465,11 +1465,15 @@
               
               <div class="field checkbox" id="t-essencial-wrap">
                 <input type="checkbox" id="t-essencial" checked>
-                <label for="t-essencial">Despesa fundo de emergência</label>
+                <label for="t-essencial"><span class="l-long">Despesa fundo de emergência</span><span class="l-short">Fundo emergência</span></label>
               </div>
               <div class="field checkbox" id="t-excluir-budget-wrap">
                 <input type="checkbox" id="t-excluir-budget">
-                <label for="t-excluir-budget">Não contar para o orçamento pessoal</label>
+                <label for="t-excluir-budget"><span class="l-long">Não contar para o orçamento pessoal</span><span class="l-short">Não conta orç. pessoal</span></label>
+              </div>
+              <div class="field checkbox" id="t-proximo-mes-wrap">
+                <input type="checkbox" id="t-proximo-mes">
+                <label for="t-proximo-mes"><span class="l-long">É para o mês seguinte</span><span class="l-short">Mês seguinte</span></label>
               </div>
             </div>
             <div class="form-row">
@@ -1480,10 +1484,6 @@
               <div class="field" style="flex:1;">
                 <label>Valor total (€)</label>
                 <input type="number" id="t-valor" step="0.01" min="0" placeholder="0,00" required>
-              </div>
-              <div class="field checkbox" id="t-proximo-mes-wrap" style="flex:1;">
-                <input type="checkbox" id="t-proximo-mes">
-                <label for="t-proximo-mes">É para o mês seguinte</label>
               </div>
             </div>
             <button type="submit" class="btn" id="form-transacao-submit">Adicionar registo</button>

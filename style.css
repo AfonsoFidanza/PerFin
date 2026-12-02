@@ -1204,3 +1204,23 @@ input[type="date"]::-webkit-calendar-picker-indicator{ margin:0 0 0 4px; flex:no
 .lr:has(.lr-opts) .lr-dot, .lr:has(.lr-opts) .lr-amt, .lr:has(.lr-opts) .lr-act{ margin-top:0; }
 .lr > .lr-opts{ grid-column:2/-1; margin-top:6px; }
 @media (max-width:700px){ .lr > .lr-opts{ grid-column:1/-1; flex-direction:row; flex-wrap:wrap; } .lr-opt{ flex:1 1 140px; } }
+
+/* tres piscos em linha (PC) */
+#entry-modal .form-row:has(#t-essencial-wrap){ display:grid; grid-template-columns:minmax(0,1.05fr) minmax(0,1.4fr) minmax(0,1fr); }
+#entry-modal .form-row:has(#t-desc){ grid-template-columns:2fr 1fr; }
+#entry-modal .form-row:has(#t-desc) .field{ grid-column:auto; }
+#entry-modal .form-row:has(#t-essencial-wrap) .field.checkbox{ grid-column:auto; }
+@media (max-width:700px){
+  #entry-modal .form-row:has(#t-desc){ grid-template-columns:1fr; }
+  #entry-modal .form-row:has(#t-essencial-wrap){ grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; }
+  #entry-modal .form-row:has(#t-essencial-wrap) .field.checkbox{ flex-direction:column; align-items:flex-start; gap:6px; }
+  #entry-modal .form-row:has(#t-essencial-wrap) .field.checkbox > label{ font-size:12px; line-height:1.25; }
+}
+#entry-modal .form-row:has(#t-essencial-wrap){ align-items:start; }
+#entry-modal .form-row:has(#t-essencial-wrap) .field.checkbox > label{ font-size:13px; }
+
+.field.checkbox .l-short{ display:none; }
+@media (max-width:700px){
+  #entry-modal .field.checkbox .l-long{ display:none; }
+  #entry-modal .field.checkbox .l-short{ display:inline; }
+}
