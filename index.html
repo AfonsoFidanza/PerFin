@@ -15,7 +15,7 @@
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
 
-<link rel="stylesheet" href="style.css?v=3">
+<link rel="stylesheet" href="style.css?v=4">
 <script type="module">
   import { initializeApp } from 'https://www.gstatic.com/firebasejs/12.15.0/firebase-app.js';
   import { getAuth, signInWithEmailAndPassword, onAuthStateChanged, signOut } from 'https://www.gstatic.com/firebasejs/12.15.0/firebase-auth.js';
@@ -1399,19 +1399,9 @@
                 <label>De quem</label>
                 <select id="t-quem"></select>
               </div>
-              <div class="field" style="position:relative;">
+              <div class="field">
                 <label>Data</label>
-                <button type="button" id="t-data-btn" class="month-picker-btn">Hoje</button>
-                <input type="hidden" id="t-data" required>
-                <div class="month-picker-panel" id="t-data-panel" style="display:none; width:250px;">
-                  <div class="mp-header">
-                    <button type="button" id="t-data-prev">Anterior</button>
-                    <span id="t-data-label"></span>
-                    <button type="button" id="t-data-next">Seguinte</button>
-                  </div>
-                  <div class="mp-weekdays"><span>D</span><span>S</span><span>T</span><span>Q</span><span>Q</span><span>S</span><span>S</span></div>
-                  <div class="mp-daygrid" id="t-data-grid"></div>
-                </div>
+                <input type="date" id="t-data" required>
               </div>
               <div class="field">
                 <label>Categoria</label>
@@ -1642,7 +1632,7 @@
   </div>
 </div>
 
-<script src="app.js?v=4"></script>
+<script src="app.js?v=5"></script>
 </div>
 </body>
 </html>

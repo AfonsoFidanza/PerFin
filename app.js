@@ -6572,70 +6572,8 @@ document.getElementById('t-categoria').addEventListener('change', ()=>{
   }
 });
 document.getElementById('t-data').value = lastDateISO();
-document.getElementById('t-data-btn').textContent = formatDatePT(lastDateISO());
 updateQuemOptions();
 populateCategorySelect();
-
-/* ======================= DAY CALENDAR PICKER (Lançamentos) ======================= */
-let tDataPickerYear, tDataPickerMonth;
-function renderTDataCalendar(){
-  document.getElementById('t-data-label').textContent = monthNamesShort[tDataPickerMonth-1] + ' ' + tDataPickerYear;
-  const grid = document.getElementById('t-data-grid');
-  grid.innerHTML = '';
-  const firstDow = new Date(tDataPickerYear, tDataPickerMonth-1, 1).getDay();
-  const daysInMonth = new Date(tDataPickerYear, tDataPickerMonth, 0).getDate();
-  const selected = document.getElementById('t-data').value;
-  const today = todayISO();
-  for(let i=0;i<firstDow;i++){
-    const empty = document.createElement('span');
-    empty.className = 'mp-day-btn empty';
-    grid.appendChild(empty);
-  }
-  for(let d=1; d<=daysInMonth; d++){
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'mp-day-btn';
-    btn.textContent = d;
-    const dateStr = `${tDataPickerYear}-${String(tDataPickerMonth).padStart(2,'0')}-${String(d).padStart(2,'0')}`;
-    if(dateStr === selected) btn.classList.add('selected');
-    if(dateStr === today) btn.classList.add('today');
-    btn.addEventListener('click', ()=>{
-      document.getElementById('t-data').value = dateStr;
-      document.getElementById('t-data-btn').textContent = formatDatePT(dateStr);
-      document.getElementById('t-data-panel').style.display = 'none';
-    });
-    grid.appendChild(btn);
-  }
-}
-document.getElementById('t-data-btn').addEventListener('click', (ev)=>{
-  ev.stopPropagation();
-  const panel = document.getElementById('t-data-panel');
-  const willShow = panel.style.display === 'none';
-  if(willShow){
-    const current = document.getElementById('t-data').value || todayISO();
-    const [y,m] = current.split('-').map(Number);
-    tDataPickerYear = y; tDataPickerMonth = m;
-    renderTDataCalendar();
-  }
-  panel.style.display = willShow ? 'block' : 'none';
-});
-document.getElementById('t-data-prev').addEventListener('click', (ev)=>{
-  ev.stopPropagation();
-  tDataPickerMonth--; if(tDataPickerMonth<1){ tDataPickerMonth=12; tDataPickerYear--; }
-  renderTDataCalendar();
-});
-document.getElementById('t-data-next').addEventListener('click', (ev)=>{
-  ev.stopPropagation();
-  tDataPickerMonth++; if(tDataPickerMonth>12){ tDataPickerMonth=1; tDataPickerYear++; }
-  renderTDataCalendar();
-});
-document.addEventListener('click', (ev)=>{
-  const panel = document.getElementById('t-data-panel');
-  const btn = document.getElementById('t-data-btn');
-  if(panel && panel.style.display !== 'none' && !panel.contains(ev.target) && ev.target !== btn){
-    panel.style.display = 'none';
-  }
-});
 
 let editingEntryId = null;
 function startEditEntry(id){
@@ -6645,7 +6583,6 @@ function startEditEntry(id){
   document.getElementById('t-tipo').value = e.type; document.getElementById('t-tipo').dispatchEvent(new Event('change'));
   document.getElementById('t-quem').value = e.owner; document.getElementById('t-quem').dispatchEvent(new Event('change'));
   document.getElementById('t-data').value = e.date;
-  document.getElementById('t-data-btn').textContent = formatDatePT(e.date);
   document.getElementById('t-categoria').value = e.category;
   updateViagemField(e.tripId || '');
   document.getElementById('t-valor').value = e.amount;
@@ -6673,7 +6610,6 @@ function cancelEditEntry(){
   document.getElementById('form-transacao-cancel').style.display = 'none';
   document.getElementById('form-transacao').reset();
   document.getElementById('t-data').value = lastDateISO();
-  document.getElementById('t-data-btn').textContent = formatDatePT(lastDateISO());
   updateQuemOptions();
   populateCategorySelect();
 }
@@ -6755,7 +6691,6 @@ document.getElementById('form-transacao').addEventListener('submit', (ev)=>{
   document.getElementById('t-desc').value = '';
   document.getElementById('t-bt').value = '';
   document.getElementById('t-data').value = lastDateISO();
-  document.getElementById('t-data-btn').textContent = formatDatePT(lastDateISO());
   document.getElementById('t-proximo-mes').checked = false;
   document.getElementById('t-excluir-budget').checked = false;
   resetSplitDefaults();
