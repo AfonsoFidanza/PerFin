@@ -821,7 +821,7 @@ const RECEIVABLE_GROUPS = {
 };
 // Cada categoria de fatura conjunta pertence a um grupo do cartão "A receber". A Renda (que vem do
 // painel da CGD, não de lançamentos) também pertence ao grupo "fixas".
-const CYCLE_CATEGORY_GROUP = { 'Internet':'fixas', 'Água':'variaveis', 'Luz':'variaveis', 'Seguro Casa':'seguros', 'Seguro Carro':'seguros' };
+const CYCLE_CATEGORY_GROUP = { 'Internet':'fixas', 'Água':'variaveis', 'Luz':'variaveis', 'Seguro Casa':'seguros', 'Seguro Carro':'seguros', 'Seguro Vida':'seguros' };
 
 // A fatia da Renda que a Leonor deve vem diretamente do valor que tens no painel CGD ("Renda /
 // Prestação"), menos 400€ de Ajuda, vezes a percentagem dela (34%).
@@ -6205,7 +6205,7 @@ function savingsWithdrawalsAll(owner){
 function openSavingsModal(owner){
   const a = computeSavingsAdvice(owner), r = savingsMovementsList(owner);
   const wd = savingsWithdrawalsAll(owner), wdTot = wd.reduce((t,m)=>t+m.amount,0);
-  const wdHtml = wd.length ? `<div style="margin-top:18px;font-weight:600;">Tudo o que retiraste até agora</div>${wd.map(m=>`<div class="mv-row"><span>Saiu da ${m.from} para ${m.to}<small>${formatDatePT(m.date)}${m.off?' · não conta para a poupança do ciclo':''}${m.note?' · '+escapeHtml(m.note):''}</small></span><span class="num neg">−${fmtMoney(m.amount)}</span></div>`).join('')}<div class="mv-tot"><span>Total retirado</span><span class="num">${fmtMoney(wdTot)}</span></div>` : '';
+  const wdHtml = wd.length ? `<div style="margin-top:18px;font-weight:600;">Tudo o que retiraste até agora</div>${wd.map(m=>`<div class="mv-row"><span>Saiu da ${m.from} para ${m.to}<small>${formatDatePT(m.date)}${m.date>todayISO()?' · data futura':''}${m.off?' · não conta para a poupança do ciclo':''}${m.note?' · '+escapeHtml(m.note):''}</small></span><span class="num neg">−${fmtMoney(m.amount)}</span></div>`).join('')}<div class="mv-tot"><span>Total retirado</span><span class="num">${fmtMoney(wdTot)}</span></div>` : '';
   const rows = r.list.map(m=>`<div class="mv-row"><span>${m.to==='Conta à ordem'?'Saiu da':'Foi para a'} ${m.to==='Conta à ordem'?m.from:m.to}<small>${formatDatePT(m.date)}${m.note?' · '+escapeHtml(m.note):''}</small></span><span class="num ${m.amount>=0?'pos':'neg'}">${m.amount>=0?'+':'−'}${fmtMoney(Math.abs(m.amount))}</span></div>`).join('');
   showInfoModal('Movimentos de poupança', `<p class="micro">Desde ${formatDatePT(r.start)} (início do ciclo).</p>${rows || '<p class="empty">Ainda não houve movimentos para ou das poupanças neste ciclo.</p>'}<div class="mv-tot"><span>Poupado</span><span class="num">${fmtMoney(a.actualSaved)} de ${fmtMoney(Math.max(0,a.recommended))}</span></div>${wdHtml}`);
 }
