@@ -6192,10 +6192,22 @@ function savingsMovementsList(owner){
   });
   return { start, list: out.sort((a,b)=> a.date<b.date?1:-1) };
 }
+function savingsWithdrawalsAll(owner){
+  const out=[];
+  (state.transfers||[]).forEach(t=>{
+    if(t.fromOwner!==owner) return;
+    if(!(t.fromType==='poupanca'||t.fromType==='investimento')) return;
+    if(t.toOwner===owner && (t.toType==='poupanca'||t.toType==='investimento')) return;
+    out.push({ date:t.date, amount:Number(t.amount)||0, from:ACC_PT[t.fromType]||t.fromType, to:t.toOwner!==owner?OWNER_LABEL[t.toOwner]:(ACC_PT[t.toType]||t.toType), off:t.considerarPoupanca===false, note:t.note||t.description||'' });
+  });
+  return out.sort((a,b)=>a.date<b.date?1:-1);
+}
 function openSavingsModal(owner){
   const a = computeSavingsAdvice(owner), r = savingsMovementsList(owner);
+  const wd = savingsWithdrawalsAll(owner), wdTot = wd.reduce((t,m)=>t+m.amount,0);
+  const wdHtml = wd.length ? `<div style="margin-top:18px;font-weight:600;">Tudo o que retiraste até agora</div>${wd.map(m=>`<div class="mv-row"><span>Saiu da ${m.from} para ${m.to}<small>${formatDatePT(m.date)}${m.off?' · não conta para a poupança do ciclo':''}${m.note?' · '+escapeHtml(m.note):''}</small></span><span class="num neg">−${fmtMoney(m.amount)}</span></div>`).join('')}<div class="mv-tot"><span>Total retirado</span><span class="num">${fmtMoney(wdTot)}</span></div>` : '';
   const rows = r.list.map(m=>`<div class="mv-row"><span>${m.to==='Conta à ordem'?'Saiu da':'Foi para a'} ${m.to==='Conta à ordem'?m.from:m.to}<small>${formatDatePT(m.date)}${m.note?' · '+escapeHtml(m.note):''}</small></span><span class="num ${m.amount>=0?'pos':'neg'}">${m.amount>=0?'+':'−'}${fmtMoney(Math.abs(m.amount))}</span></div>`).join('');
-  showInfoModal('Movimentos de poupança', `<p class="micro">Desde ${formatDatePT(r.start)} (início do ciclo).</p>${rows || '<p class="empty">Ainda não houve movimentos para ou das poupanças neste ciclo.</p>'}<div class="mv-tot"><span>Poupado</span><span class="num">${fmtMoney(a.actualSaved)} de ${fmtMoney(Math.max(0,a.recommended))}</span></div>`);
+  showInfoModal('Movimentos de poupança', `<p class="micro">Desde ${formatDatePT(r.start)} (início do ciclo).</p>${rows || '<p class="empty">Ainda não houve movimentos para ou das poupanças neste ciclo.</p>'}<div class="mv-tot"><span>Poupado</span><span class="num">${fmtMoney(a.actualSaved)} de ${fmtMoney(Math.max(0,a.recommended))}</span></div>${wdHtml}`);
 }
 function leoSnap(){ const l=(state.leonorMensal||[]).slice().sort((a,b)=>a.month<b.month?-1:1); return l.length ? l[l.length-1] : null; }
 function leoShareAt(month){ return (state.investmentProducts||[]).reduce((t,p)=>t+(p.reforcos||[]).filter(r=>r.por==='leonor' && p.owner!=='leonor' && r.date<=month+'-31').reduce((a,r)=>a+(Number(r.amount)||0),0),0); }
@@ -6243,13 +6255,19 @@ window.openHouseholdModal = openHouseholdModal;
 function openOwedModal(owner){
   const other = otherOwnerOf(owner), cur = state.receivableCycles[owner].current;
   const items = ((cur && !cur.paid) ? cur.items : []).concat(receivableLiveItems(owner));
-  let total = 0, html = '';
-  ['fixas','variaveis','seguros'].forEach(g=>{
-    const its = items.filter(i=>i.group===g); if(!its.length) return;
-    html += `<div style="margin-top:12px;font-weight:600;">${RECEIVABLE_GROUPS[g].label}</div>`;
-    its.forEach(i=>{ total += i.amount; const when = i.month ? monthLabel(i.month) : (i.date ? formatDatePT(i.date) : '');
-      html += `<div class="mv-row"><span>${escapeHtml(i.category)}<small>${when}</small></span><span class="num">${fmtMoney(i.amount)}</span></div>`; });
+  let html = '';
+  const known = ['fixas','variaveis','seguros'];
+  const groups = known.concat(Array.from(new Set(items.map(i=>i.group).filter(g=>g && !known.includes(g)))));
+  if(items.some(i=>!i.group)) groups.push('');
+  groups.forEach(g=>{
+    const its = items.filter(i=>(i.group||'')===g); if(!its.length) return;
+    html += `<div style="margin-top:12px;font-weight:600;">${g && RECEIVABLE_GROUPS[g] ? RECEIVABLE_GROUPS[g].label : 'Outros'}</div>`;
+    its.forEach(i=>{ const when = i.month ? monthLabel(i.month) : (i.date ? formatDatePT(i.date) : '');
+      html += `<div class="mv-row"><span>${escapeHtml(i.category||'')}<small>${when}</small></span><span class="num">${fmtMoney(i.amount)}</span></div>`; });
   });
+  const paid = (cur && !cur.paid) ? (cur.paidSoFar||0) : 0;
+  if(paid > 0.004) html += `<div class="mv-row"><span>Já pago<small>abatido ao total</small></span><span class="num">−${fmtMoney(paid)}</span></div>`;
+  const total = known.reduce((t,g)=>t+receivableOwed(owner,g),0);
   if(!html) html = '<p class="empty">De momento não tens nada por receber.</p>';
   showInfoModal(OWNER_LABEL[other]+' deve-te', html + `<div class="mv-tot"><span>Total</span><span class="num gold">${fmtMoney(total)}</span></div>`);
 }
@@ -7838,7 +7856,7 @@ document.getElementById('btn-export').addEventListener('click', ()=>{
   const a = document.createElement('a');
   a.href = url; a.download = `livro-razao-backup-${todayISO()}.json`;
   document.body.appendChild(a); a.click(); document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+  setTimeout(()=>URL.revokeObjectURL(url), 60000); // revogar logo a seguir fazia o Safari abrir um blob vazio
   showToast('Cópia de segurança exportada.');
 });
 document.getElementById('btn-import').addEventListener('click', ()=>{ document.getElementById('file-import').click(); });
