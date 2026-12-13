@@ -1224,3 +1224,9 @@ input[type="date"]::-webkit-calendar-picker-indicator{ margin:0 0 0 4px; flex:no
   #entry-modal .field.checkbox .l-long{ display:none; }
   #entry-modal .field.checkbox .l-short{ display:inline; }
 }
+
+/* cabecalho nunca cortado: overflow-x:hidden no body desativa o sticky em alguns Safari */
+html{ overflow-x:clip; }
+body{ overflow-x:clip; }
+@supports not (overflow:clip){ body{ overflow-x:visible; } }
+.topbar{ position:-webkit-sticky; position:sticky; top:0; }

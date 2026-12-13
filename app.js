@@ -3269,11 +3269,11 @@ function renderTransacoes(){
   const filterTipo = document.getElementById('filter-tipo').value;
   const filterQuem = document.getElementById('filter-quem').value;
   const runBal = computeEntryRunningBalances();
-  // Movimentos + transferências, tudo por ordem de inserção (o mais recente primeiro).
+  // Movimentos + transferências: por data (a mais recente primeiro) e, dentro do mesmo dia, pela ordem em que foram submetidos.
   const rows = [
-    ...state.entries.filter(e => (filterTipo==='todos' || e.type===filterTipo) && (filterQuem==='todos' || e.owner===filterQuem)).map((e,i)=>({ kind:'e', e, id:e.id, ts:insertionTs(e), seq:i })),
-    ...(filterTipo==='todos' || filterTipo==='transferencia' ? state.transfers.filter(t => filterQuem==='todos' || t.fromOwner===filterQuem || t.toOwner===filterQuem).map((t,i)=>({ kind:'t', t, id:t.id, ts:insertionTs(t), seq:100000+i })) : [])
-  ].sort((a,b)=> b.ts-a.ts || b.seq-a.seq);
+    ...state.entries.filter(e => (filterTipo==='todos' || e.type===filterTipo) && (filterQuem==='todos' || e.owner===filterQuem)).map((e,i)=>({ kind:'e', e, id:e.id, date:e.date||'', ts:insertionTs(e), seq:i })),
+    ...(filterTipo==='todos' || filterTipo==='transferencia' ? state.transfers.filter(t => filterQuem==='todos' || t.fromOwner===filterQuem || t.toOwner===filterQuem).map((t,i)=>({ kind:'t', t, id:t.id, date:t.date||'', ts:insertionTs(t), seq:100000+i })) : [])
+  ].sort((a,b)=> (a.date<b.date?1:a.date>b.date?-1:0) || a.ts-b.ts || a.seq-b.seq);
 
   const container = document.getElementById('tabela-transacoes');
   if(rows.length === 0){ container.innerHTML = '<div class="empty">Ainda não há registos. Adiciona o primeiro acima.</div>'; return; }
@@ -3283,8 +3283,7 @@ function renderTransacoes(){
   if(!expandedTxMonths) expandedTxMonths = new Set([monthKey(new Date())]);
   const groups = [];
   rows.forEach(r=>{
-    const dt = new Date(r.ts || Date.now());
-    const mKey = dt.getFullYear() + '-' + String(dt.getMonth()+1).padStart(2,'0');
+    const mKey = (r.date||'').slice(0,7);
     let g = groups[groups.length-1];
     if(!g || g.mKey !== mKey){ g = { mKey, rows: [] }; groups.push(g); }
     g.rows.push(r);
